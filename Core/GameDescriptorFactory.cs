@@ -59,9 +59,16 @@ namespace STS2RitsuMetrics.Core
         {
             if (creature == null)
                 return UnknownCreature;
-            return creature.Player is { } player
-                ? Player(player)
-                : CreatureDescriptors.GetValue(creature, static value => CreateCreature(value));
+            if (creature.Player is { } player)
+                return Player(player);
+            if (CreatureDescriptors.TryGetValue(creature, out var cached) &&
+                cached.PlayerNetId != creature.PetOwner?.NetId)
+            {
+                CreatureDescriptors.Remove(creature);
+                CreatureSources.Remove(creature);
+            }
+
+            return CreatureDescriptors.GetValue(creature, static value => CreateCreature(value));
         }
 
         internal static EntityDescriptor? CreatureOrNull(Creature? creature)
@@ -112,12 +119,9 @@ namespace STS2RitsuMetrics.Core
         {
             if (creature == null)
                 return Environment();
-            return CreatureSources.GetValue(creature, static value =>
-            {
-                var entity = Creature(value);
-                return new($"creature:{entity.Key}", AnalyticsSourceKind.Creature, entity.ModelId,
-                    entity.DisplayName);
-            });
+            var entity = Creature(creature);
+            return CreatureSources.GetValue(creature, _ => new($"creature:{entity.Key}",
+                AnalyticsSourceKind.Creature, entity.ModelId, entity.DisplayName));
         }
 
         internal static SourceDescriptor Environment()

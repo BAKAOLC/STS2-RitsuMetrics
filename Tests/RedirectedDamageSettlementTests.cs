@@ -61,6 +61,31 @@ namespace STS2RitsuMetrics.Tests
         }
 
         [Fact]
+        public void PreBlockRedirectKeepsBothPetsAndPlayerInOneHit()
+        {
+            var player = Creature();
+            var wuppy = Creature();
+            var osty = Creature();
+            var calculation = Calculation(player, 75m,
+                (player, 75m),
+                (player, 10m),
+                (osty, 10m),
+                (player, 2m));
+            calculation.PreBlockReceiver = wuppy;
+            var wuppyResult = Result(wuppy, 60, overkill: 15);
+            var ostyResult = Result(osty, 8, overkill: 2);
+            var playerResult = Result(player, 2, blocked: 5);
+
+            var group = Assert.Single(DamageCaptureHub.GroupResults(Request(player, calculation),
+                [wuppyResult, ostyResult, playerResult]));
+
+            Assert.Same(calculation, group.Calculation);
+            Assert.Equal(3, calculation.ExpectedResultCount);
+            Assert.Equal([wuppyResult, ostyResult, playerResult], group.Results);
+            Assert.Equal(0m, CombatAnalyticsService.ResolveTerminalOverkill(calculation, group.Results));
+        }
+
+        [Fact]
         public void RedirectedResultsAreEmittedWhenTheHistoryPairIsComplete()
         {
             var previous = CaptureBridge.IsCombatActive;

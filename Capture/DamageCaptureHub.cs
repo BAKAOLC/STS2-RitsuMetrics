@@ -53,6 +53,7 @@ namespace STS2RitsuMetrics.Capture
         internal decimal CurrentValue { get; set; } = requestedAmount;
         internal decimal ModifiedAmount { get; set; } = requestedAmount;
         internal decimal? FinalHpLossAmount { get; set; }
+        internal Creature? PreBlockReceiver { get; set; }
         internal List<ModifierCapture> Modifiers { get; } = [];
         internal List<FactorModifierCapture> FactorModifiers { get; } = [];
         internal List<HpLossPassCapture> HpLossPasses { get; } = [];
@@ -64,6 +65,8 @@ namespace STS2RitsuMetrics.Capture
                 var receivers = new HashSet<Creature>(ReferenceEqualityComparer.Instance);
                 if (Target != null)
                     receivers.Add(Target);
+                if (PreBlockReceiver != null)
+                    receivers.Add(PreBlockReceiver);
                 foreach (var pass in HpLossPasses)
                     receivers.Add(pass.Target);
                 return receivers.Count;
@@ -73,6 +76,7 @@ namespace STS2RitsuMetrics.Capture
         internal bool RelatesTo(Creature receiver)
         {
             return ReferenceEquals(Target, receiver) ||
+                   ReferenceEquals(PreBlockReceiver, receiver) ||
                    HpLossPasses.Any(pass => ReferenceEquals(pass.Target, receiver));
         }
     }
@@ -142,6 +146,19 @@ namespace STS2RitsuMetrics.Capture
         {
             if (state != null && ReferenceEquals(CurrentRequestValue.Value, state.Request))
                 CurrentRequestValue.Value = state.Previous;
+        }
+
+        internal static void RecordPreBlockRedirect(Creature target, Creature receiver)
+        {
+            var request = CurrentRequestValue.Value;
+            if (request == null)
+                return;
+            lock (request.Calculations)
+            {
+                var calculation = request.Calculations.LastOrDefault(item => ReferenceEquals(item.Target, target));
+                if (calculation != null)
+                    calculation.PreBlockReceiver = receiver;
+            }
         }
 
         internal static CalculationState? BeginCalculation(MethodBase method, object[] args)
@@ -265,7 +282,8 @@ namespace STS2RitsuMetrics.Capture
             var stage = state.MethodName switch
             {
                 "ModifyDamageAdditive" or "EnchantDamageAdditive" => DamageContributionStage.Additive,
-                "ModifyDamageMultiplicative" or "EnchantDamageMultiplicative" => DamageContributionStage.Multiplicative,
+                "ModifyDamageMultiplicative" or "ModifyDamageMultiplicativeLate" or "EnchantDamageMultiplicative" =>
+                    DamageContributionStage.Multiplicative,
                 "ModifyDamageCap" => DamageContributionStage.Cap,
                 _ => DamageContributionStage.HpLoss,
             };

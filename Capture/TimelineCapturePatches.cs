@@ -20,6 +20,7 @@ namespace STS2RitsuMetrics.Capture
         [
             "ModifyDamageAdditive",
             "ModifyDamageMultiplicative",
+            "ModifyDamageMultiplicativeLate",
             "ModifyDamageCap",
             "EnchantDamageAdditive",
             "EnchantDamageMultiplicative",
@@ -61,6 +62,7 @@ namespace STS2RitsuMetrics.Capture
             AddDamageRequestPatch(builder);
             AddDamageCalculationPatch(builder);
             AddHpLossCalculationPatch(builder);
+            AddPreBlockRedirectPatch(builder);
             AddDoomExecutionPatch(builder);
             AddExplicitKillPatch(builder);
             AddModelPatches(builder);
@@ -106,9 +108,12 @@ namespace STS2RitsuMetrics.Capture
                              .Where(candidate => candidate.Name == nameof(CreatureCmd.Damage))
                              .Where(candidate => IsDamageTask(candidate.ReturnType))
                              .Select(candidate => (Method: candidate, Parameters: candidate.GetParameters()))
-                             .Where(candidate => candidate.Parameters.Any(parameter => parameter.Name == "targets"))
+                             .Where(candidate => candidate.Parameters.Any(parameter =>
+                                 parameter.Name is "targets" or "targetData"))
                              .Where(candidate => candidate.Parameters.Any(parameter => parameter.Name == "amount"))
-                             .OrderByDescending(candidate => candidate.Parameters.Length)
+                             .OrderByDescending(candidate =>
+                                 candidate.Parameters.Any(parameter => parameter.Name == "targetData"))
+                             .ThenByDescending(candidate => candidate.Parameters.Length)
                              .Select(candidate => candidate.Method)
                              .FirstOrDefault()
                          ?? throw new MissingMethodException(typeof(CreatureCmd).FullName,
@@ -171,6 +176,21 @@ namespace STS2RitsuMetrics.Capture
                 finalizer: CapturePatchMethod(nameof(HpLossCalculationFinalizer), Priority.Last),
                 isCritical: true,
                 description: "Capture effects that modify actual HP loss");
+        }
+
+        private static void AddPreBlockRedirectPatch(DynamicPatchBuilder builder)
+        {
+            var method = AccessTools.Method(typeof(Hook), "ModifyPreBlockDamageTarget");
+            if (method == null)
+                return;
+            builder.Add(method, postfix: CapturePatchMethod(nameof(PreBlockRedirectPostfix), Priority.Last),
+                isCritical: true, description: "Group damage redirected before block with the original hit");
+        }
+
+        private static void PreBlockRedirectPostfix(Creature __1, Creature? __result)
+        {
+            if (__result != null)
+                DamageCaptureHub.RecordPreBlockRedirect(__1, __result);
         }
 
         private static void AddDoomExecutionPatch(DynamicPatchBuilder builder)
