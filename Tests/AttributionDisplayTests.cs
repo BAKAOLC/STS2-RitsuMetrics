@@ -10,11 +10,20 @@ namespace STS2RitsuMetrics.Tests
     public sealed class AttributionDisplayTests
     {
         private static readonly EntityDescriptor Player = new("p", AnalyticsEntityKind.Player, 1, "p", "Player");
-        private static readonly SourceDescriptor Card = new("card:shatter", AnalyticsSourceKind.Card, "shatter", "Shatter");
+
+        private static readonly SourceDescriptor Card = new("card:shatter", AnalyticsSourceKind.Card, "shatter",
+            "Shatter");
+
         private static readonly SourceDescriptor Dark = new("orb:dark", AnalyticsSourceKind.Orb, "dark", "Dark");
-        private static readonly SourceDescriptor Lightning = new("orb:lightning", AnalyticsSourceKind.Orb, "lightning", "Lightning");
-        private static readonly SourceDescriptor Strength = new("power:strength", AnalyticsSourceKind.Power, "strength", "Strength");
-        private static readonly SourceDescriptor Relic = new("relic:vajra", AnalyticsSourceKind.Relic, "vajra", "Vajra");
+
+        private static readonly SourceDescriptor Lightning = new("orb:lightning", AnalyticsSourceKind.Orb, "lightning",
+            "Lightning");
+
+        private static readonly SourceDescriptor Strength = new("power:strength", AnalyticsSourceKind.Power, "strength",
+            "Strength");
+
+        private static readonly SourceDescriptor
+            Relic = new("relic:vajra", AnalyticsSourceKind.Relic, "vajra", "Vajra");
 
         [Fact]
         public void OneObservationStreamProducesDirectLinkedAndChildrenWithoutChangingTotal()
@@ -23,9 +32,12 @@ namespace STS2RitsuMetrics.Tests
             var stored = metrics.Snapshot();
             var direct = AttributionDisplay.Project(stored, false);
             var linked = AttributionDisplay.Project(stored, true);
-            Assert.Equal(30m, direct.Sources[MetricIds.DamageContribution].Single(source => source.SourceKey == Dark.Key).Value);
-            Assert.Equal(45m, linked.Sources[MetricIds.DamageContribution].Single(source => source.SourceKey == Card.Key).Value);
-            Assert.Equal(2m, linked.Sources[MetricIds.DamageContribution].Single(source => source.SourceKey == Relic.Key).Value);
+            Assert.Equal(30m,
+                direct.Sources[MetricIds.DamageContribution].Single(source => source.SourceKey == Dark.Key).Value);
+            Assert.Equal(45m,
+                linked.Sources[MetricIds.DamageContribution].Single(source => source.SourceKey == Card.Key).Value);
+            Assert.Equal(2m,
+                linked.Sources[MetricIds.DamageContribution].Single(source => source.SourceKey == Relic.Key).Value);
             var children = AttributionDisplay.Children(linked, MetricIds.DamageContribution, Card.Key);
             Assert.Equal(3, children.Count);
             Assert.Equal(30m, children.Single(child => child.DisplayName == "Dark").Value);
@@ -39,7 +51,8 @@ namespace STS2RitsuMetrics.Tests
         [Fact]
         public void AmplifierChildNamesItsEffectAndBenefitingCard()
         {
-            var child = Assert.Single(AttributionDisplay.Children(Captured().Snapshot(), MetricIds.DamageContribution, Relic.Key));
+            var child = Assert.Single(AttributionDisplay.Children(Captured().Snapshot(), MetricIds.DamageContribution,
+                Relic.Key));
             Assert.Equal("Strength → Shatter", child.DisplayName);
             Assert.Equal(2m, child.Value);
         }
@@ -97,11 +110,48 @@ namespace STS2RitsuMetrics.Tests
             var stored = Captured().Snapshot();
             var direct = AttributionDisplay.Project(stored, false);
             var linked = AttributionDisplay.Project(stored, true);
-            var comparisonKey = AttributionDisplay.ComparisonPrefix + MetricIds.DamageContribution;
-            Assert.Equal(7m, direct.Sources[MetricIds.DamageContribution].Single(item => item.SourceKey == Card.Key).Value);
+            const string comparisonKey = AttributionDisplay.ComparisonPrefix + MetricIds.DamageContribution;
+            Assert.Equal(7m,
+                direct.Sources[MetricIds.DamageContribution].Single(item => item.SourceKey == Card.Key).Value);
             Assert.Equal(45m, direct.Sources[comparisonKey].Single(item => item.SourceKey == Card.Key).Value);
             Assert.Equal(direct.Sources[comparisonKey], linked.Sources[comparisonKey]);
             Assert.False(stored.Sources.ContainsKey(comparisonKey));
+        }
+
+        [Fact]
+        public void SynergyViewPreservesAppliedAndHpDamageIndependentlyOfResponsibility()
+        {
+            var metrics = new MutablePlayerMetrics(Player);
+            Add(MetricIds.DamageDealt, 461m);
+            Add(MetricIds.DamageContribution, 608.327981052164m);
+            Add(MetricIds.EffectiveHpDamageDealt, 386m);
+            Add(MetricIds.EffectiveHpDamageContribution, 515.287486593510m);
+            var stored = metrics.Snapshot();
+
+            foreach (var linked in new[] { false, true })
+            {
+                var projected = AttributionDisplay.Project(stored, linked);
+                foreach (var (metric, total) in stored.Totals)
+                {
+                    Assert.Equal(total, projected.Totals[metric]);
+                    Assert.Equal(total, projected.Sources[metric].Sum(source => source.Value));
+                }
+
+                Assert.Equal(461m, projected.Sources[AttributionDisplay.ComparisonPrefix + MetricIds.DamageDealt]
+                    .Sum(source => source.Value));
+                Assert.Equal(386m,
+                    projected.Sources[AttributionDisplay.ComparisonPrefix + MetricIds.EffectiveHpDamageDealt]
+                        .Sum(source => source.Value));
+            }
+
+            return;
+
+            void Add(string metric, decimal amount)
+            {
+                metrics.Add(new(1, "run", "combat", 1, 1, 1, DateTimeOffset.UtcNow,
+                    metric, amount, Player, null, Card,
+                    AttributionDisplay.Tags(MetricObservation.EmptyTags, Card, Card)));
+            }
         }
 
         private static MutablePlayerMetrics Captured()

@@ -291,6 +291,7 @@ namespace STS2RitsuMetrics.Ui
                 Status.TooltipText = string.Empty;
                 Status.Modulate = ColorOf(context.Style.SecondaryTextColor);
             }
+
             Rows.CustomMinimumSize = new(Rows.CustomMinimumSize.X, 0f);
             Scroll.InvalidateContentSize();
         }
@@ -319,7 +320,7 @@ namespace STS2RitsuMetrics.Ui
 
         protected void ReconcileVirtualRows(IEnumerable<ReconciledRow> rows, float rowExtent)
         {
-            _virtualRows = rows.ToArray();
+            _virtualRows = [.. rows];
             _variableVirtualRows = null;
             _virtualRowExtent = Math.Max(1f, rowExtent);
             ApplyVirtualRows();
@@ -328,7 +329,7 @@ namespace STS2RitsuMetrics.Ui
         protected void ReconcileVariableVirtualRows(IEnumerable<VariableReconciledRow> rows)
         {
             _virtualRows = null;
-            _variableVirtualRows = rows.ToArray();
+            _variableVirtualRows = [.. rows];
             var current = _variableVirtualRows.Select(item => (item.Row.Key, item.Row.Fingerprint)).ToHashSet();
             _variableRowHeights.Retain(current);
             ApplyVariableVirtualRows();
@@ -345,7 +346,7 @@ namespace STS2RitsuMetrics.Ui
             if (!DashboardPresentation.ShowsCompleteHistory(context.Parameters))
             {
                 HidePagingControls();
-                return items.Take(floatingWindowLimit).ToArray();
+                return [.. items.Take(floatingWindowLimit)];
             }
 
             var pageKey = string.Join('\u001f',
@@ -374,7 +375,7 @@ namespace STS2RitsuMetrics.Ui
             _pagePrevious.Visible = true;
             _pageStatus.Visible = true;
             _pageNext.Visible = true;
-            return items.Skip(_pageIndex * pageSize).Take(pageSize).ToArray();
+            return [.. items.Skip(_pageIndex * pageSize).Take(pageSize)];
         }
 
         private void EnsurePagingControls(DashboardStyleDefinition style)
@@ -449,9 +450,9 @@ namespace STS2RitsuMetrics.Ui
             static ReconciledRow Spacer(string key, float height)
             {
                 return new(key, "spacer", () => new()
-                {
-                    MouseFilter = Control.MouseFilterEnum.Ignore,
-                },
+                    {
+                        MouseFilter = Control.MouseFilterEnum.Ignore,
+                    },
                     control =>
                     {
                         var visible = height > 0.5f;
@@ -491,8 +492,11 @@ namespace STS2RitsuMetrics.Ui
                 visible.Add(_variableVirtualRows[index].Row);
             visible.Add(VariableSpacer("__virtual_bottom",
                 Math.Max(0f, offsets[^1] - offsets[range.End] - separation)));
-            _visibleVariableRowKeys = _variableVirtualRows[range.Start..range.End]
-                .Select(item => item.Row.Key).ToArray();
+            _visibleVariableRowKeys =
+            [
+                .. _variableVirtualRows[range.Start..range.End]
+                    .Select(item => item.Row.Key),
+            ];
             ReconcileRowsCore(visible);
             ScheduleVariableRowMeasurement();
         }
@@ -577,9 +581,9 @@ namespace STS2RitsuMetrics.Ui
         private static ReconciledRow VariableSpacer(string key, float height)
         {
             return new(key, "spacer", () => new()
-            {
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            },
+                {
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                },
                 control =>
                 {
                     var visible = height > 0.5f;
@@ -597,7 +601,7 @@ namespace STS2RitsuMetrics.Ui
             var plan = KeyedReconciliation.Plan(
                 _reconciledRows.ToDictionary(item => item.Key, item => item.Value.Fingerprint,
                     StringComparer.Ordinal),
-                requested.Select(row => new ReconciliationItem(row.Key, row.Fingerprint)).ToArray());
+                [.. requested.Select(row => new ReconciliationItem(row.Key, row.Fingerprint))]);
             var requestedByKey = requested.ToDictionary(row => row.Key, StringComparer.Ordinal);
             var next = new Dictionary<string, ReconciledRowState>(StringComparer.Ordinal);
             foreach (var decision in plan.Decisions)
@@ -706,17 +710,20 @@ namespace STS2RitsuMetrics.Ui
 
         protected abstract void Render(DashboardRenderContext context);
 
+        // ReSharper disable once InconsistentNaming
         private protected readonly HashSet<string> _expandedSources = new(StringComparer.Ordinal);
 
         protected static bool LinkedAttribution(DashboardRenderContext context) =>
             context.Parameters.TryGetValue(AttributionDisplay.ModeParameter, out var value)
-                ? value == "true" : ModData.Settings.AttributeTriggeredEffects;
+                ? value == "true"
+                : ModData.Settings.AttributeTriggeredEffects;
 
         protected Control SourceMeter(DashboardRenderContext context, PlayerMetricSnapshot player,
             string metricId, SourceMetricSnapshot source, string valueText, decimal maximum, string accent, int height)
         {
             var children = LinkedAttribution(context)
-                ? AttributionDisplay.Children(player, metricId, source.SourceKey) : [];
+                ? AttributionDisplay.Children(player, metricId, source.SourceKey)
+                : [];
             var key = $"{player.PlayerKey}:{metricId}:{source.SourceKey}";
             var expanded = _expandedSources.Contains(key);
             var box = new VBoxContainer();
@@ -737,33 +744,38 @@ namespace STS2RitsuMetrics.Ui
                 Refresh(context);
                 bar.AcceptEvent();
             };
-            if (expanded)
-                foreach (var child in children)
-                {
-                    var indent = new MarginContainer();
-                    indent.AddThemeConstantOverride("margin_left", 16);
-                    var childBar = Meter(child.DisplayName, Format(child.Value), child.Value,
-                        Math.Max(1m, source.Value), accent, context.Style, height);
-                    childBar.SetMeta("source_key", child.SourceKey);
-                    DashboardTooltip.SetRow(childBar, MetricTooltip(child.DisplayName, metricId, child.Value,
-                        source.Value, source.DisplayName));
-                    indent.AddChild(childBar);
-                    box.AddChild(indent);
-                }
+            if (!expanded) return box;
+            foreach (var child in children)
+            {
+                var indent = new MarginContainer();
+                indent.AddThemeConstantOverride("margin_left", 16);
+                var childBar = Meter(child.DisplayName, Format(child.Value), child.Value,
+                    Math.Max(1m, source.Value), accent, context.Style, height);
+                childBar.SetMeta("source_key", child.SourceKey);
+                DashboardTooltip.SetRow(childBar, MetricTooltip(child.DisplayName, metricId, child.Value,
+                    source.Value, source.DisplayName));
+                indent.AddChild(childBar);
+                box.AddChild(indent);
+            }
+
             return box;
         }
 
-        protected static IReadOnlyList<string> SourceTooltip(PlayerMetricSnapshot player, string metricId, SourceMetricSnapshot source, bool linked)
+        protected static IReadOnlyList<string> SourceTooltip(PlayerMetricSnapshot player, string metricId,
+            SourceMetricSnapshot source, bool linked)
         {
-            var displayMetric = linked && metricId == MetricIds.DamageDealt ? MetricIds.DamageContribution : metricId;
-            var lines = MetricTooltip(source.DisplayName, displayMetric, source.Value, Metric(player, metricId)).ToList();
+            var lines = MetricTooltip(source.DisplayName, metricId, source.Value, Metric(player, metricId)).ToList();
             if (source.Occurrences > 0)
-                lines.Add(ModLocalization.Get("dashboard.tooltip.average", "Per event") + ": " + Format(source.Value / source.Occurrences));
-            var metrics = new[] { MetricIds.DamageDealt, MetricIds.DamageContribution,
-                MetricIds.EffectiveHpDamageDealt, MetricIds.Overkill, MetricIds.DamageAmplified };
+                lines.Add(ModLocalization.Get("dashboard.tooltip.average", "Per event") + ": " +
+                          Format(source.Value / source.Occurrences));
+            var metrics = new[]
+            {
+                MetricIds.DamageDealt, MetricIds.DamageContribution,
+                MetricIds.EffectiveHpDamageDealt, MetricIds.Overkill, MetricIds.DamageAmplified,
+            };
             foreach (var metric in metrics)
             {
-                if (metric == displayMetric) continue;
+                if (metric == metricId) continue;
                 if (!player.Sources.TryGetValue(AttributionDisplay.ComparisonPrefix + metric, out var values)) continue;
                 var value = values.FirstOrDefault(item => item.SourceKey == source.SourceKey)?.Value ?? 0m;
                 var definition = Main.Api.MetricDefinitions.FirstOrDefault(item => item.Id == metric);
@@ -772,28 +784,34 @@ namespace STS2RitsuMetrics.Ui
                 var line = $"{name}: {Format(value)}";
                 if (!lines.Contains(line)) lines.Add(line);
             }
-            if (linked)
-            {
-                var effects = AttributionDisplay.Children(player, metricId, source.SourceKey);
-                if (effects.Count > 0) lines.Add(ModLocalization.Get("dashboard.tooltip.effects", "Effects"));
-                foreach (var effect in effects) lines.Add($"{effect.DisplayName}: {Format(effect.Value)}");
-            }
+
+            if (!linked) return lines;
+            var effects = AttributionDisplay.Children(player, metricId, source.SourceKey);
+            if (effects.Count > 0) lines.Add(ModLocalization.Get("dashboard.tooltip.effects", "Effects"));
+            lines.AddRange(effects.Select(effect => $"{effect.DisplayName}: {Format(effect.Value)}"));
+
             return lines;
         }
 
         protected static IReadOnlyList<string> PlayerMetricTooltip(PlayerMetricSnapshot player, string metricId,
-            decimal value, decimal total, bool linked)
+            decimal value, decimal total)
         {
-            var displayMetric = linked && metricId == MetricIds.DamageDealt ? MetricIds.DamageContribution : metricId;
-            var lines = MetricTooltip(player.DisplayName, displayMetric, value, total).ToList();
-            foreach (var metric in new[] { MetricIds.DamageDealt, MetricIds.DamageContribution,
-                         MetricIds.EffectiveHpDamageDealt, MetricIds.Overkill, MetricIds.DamageAmplified })
+            var lines = MetricTooltip(player.DisplayName, metricId, value, total).ToList();
+            foreach (var metric in new[]
+                     {
+                         MetricIds.DamageDealt, MetricIds.DamageContribution,
+                         MetricIds.EffectiveHpDamageDealt, MetricIds.Overkill, MetricIds.DamageAmplified,
+                     })
             {
-                if (metric == displayMetric || !player.Sources.TryGetValue(AttributionDisplay.ComparisonPrefix + metric, out var sources)) continue;
+                if (metric == metricId ||
+                    !player.Sources.TryGetValue(AttributionDisplay.ComparisonPrefix + metric, out var sources))
+                    continue;
                 var definition = Main.Api.MetricDefinitions.FirstOrDefault(item => item.Id == metric);
                 if (definition == null) continue;
-                lines.Add($"{ModLocalization.Get(definition.NameLocalizationKey, definition.FallbackName)}: {Format(sources.Sum(item => item.Value))}");
+                lines.Add(
+                    $"{ModLocalization.Get(definition.NameLocalizationKey, definition.FallbackName)}: {Format(sources.Sum(item => item.Value))}");
             }
+
             return lines;
         }
 
@@ -816,7 +834,8 @@ namespace STS2RitsuMetrics.Ui
                 childBar.MaxValue = (double)Math.Max(1m, source.Value);
                 childBar.Value = (double)child.Value;
                 childBar.GetNode<Label>("MeterLabels/MeterAmount").Text = Format(child.Value);
-                DashboardTooltip.SetRow(childBar, MetricTooltip(child.DisplayName, metricId, child.Value, source.Value, source.DisplayName),
+                DashboardTooltip.SetRow(childBar,
+                    MetricTooltip(child.DisplayName, metricId, child.Value, source.Value, source.DisplayName),
                     ModLocalization.Format("dashboard.tooltip.events", "{0} events", child.Occurrences));
             }
         }
@@ -825,7 +844,9 @@ namespace STS2RitsuMetrics.Ui
             decimal total, string? parent = null)
         {
             var definition = Main.Api.MetricDefinitions.FirstOrDefault(item => item.Id == metricId);
-            var name = definition == null ? metricId : ModLocalization.Get(definition.NameLocalizationKey, definition.FallbackName);
+            var name = definition == null
+                ? metricId
+                : ModLocalization.Get(definition.NameLocalizationKey, definition.FallbackName);
             var lines = new List<string>
             {
                 title,
@@ -858,9 +879,11 @@ namespace STS2RitsuMetrics.Ui
                 box.AddChild(arrow);
                 box.MoveChild(arrow, 0);
             }
+
             header.MouseFilter = Control.MouseFilterEnum.Stop;
             header.MouseDefaultCursorShape = Control.CursorShape.PointingHand;
-            foreach (var child in header.GetChildren().OfType<Control>()) child.MouseFilter = Control.MouseFilterEnum.Ignore;
+            foreach (var child in header.GetChildren().OfType<Control>())
+                child.MouseFilter = Control.MouseFilterEnum.Ignore;
             header.GuiInput += input =>
             {
                 if (input is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left }) return;
@@ -1774,8 +1797,10 @@ namespace STS2RitsuMetrics.Ui
             {
                 MetricIds.DamageDealt or MetricIds.DamageContribution or MetricIds.EffectiveHpDamageDealt or
                     MetricIds.EffectiveHpDamageContribution =>
-                    [MetricIds.DamageDealt, MetricIds.DamageContribution, MetricIds.EffectiveHpDamageDealt,
-                        MetricIds.EffectiveHpDamageContribution, MetricIds.Overkill, MetricIds.DamageAmplified],
+                    [
+                        MetricIds.DamageDealt, MetricIds.DamageContribution, MetricIds.EffectiveHpDamageDealt,
+                        MetricIds.EffectiveHpDamageContribution, MetricIds.Overkill, MetricIds.DamageAmplified,
+                    ],
                 MetricIds.DefenseContribution =>
                 [
                     MetricIds.DefenseContribution,
@@ -1813,7 +1838,8 @@ namespace STS2RitsuMetrics.Ui
 
             if (snapshot.Players.Any(player => MetricAvailability.Value(player, metricId) == null))
             {
-                Subtitle = ModLocalization.Get("overview.unavailable", "N/A: not captured, incomplete attribution, or an undefined ratio.");
+                Subtitle = ModLocalization.Get("overview.unavailable",
+                    "N/A: not captured, incomplete attribution, or an undefined ratio.");
                 CompactSubtitle = "N/A";
                 ReconcileRows(snapshot.Players.Select(player =>
                 {
@@ -1896,7 +1922,8 @@ namespace STS2RitsuMetrics.Ui
                     {
                         UpdatePlayerMeterRow(row, index + 1, value, total, maximum, context.ShowPercentages,
                             singleLine);
-                        DashboardTooltip.SetRow(row, PlayerMetricTooltip(player, metricId, value, total, LinkedAttribution(context)));
+                        DashboardTooltip.SetRow(row,
+                            PlayerMetricTooltip(player, metricId, value, total));
                     });
             }));
         }
@@ -1937,7 +1964,8 @@ namespace STS2RitsuMetrics.Ui
                         };
                         var playerHeader = PlayerHeader(player, 0, value, total, accent,
                             context.Style, singleLine);
-                        DashboardTooltip.SetRow(playerHeader, PlayerMetricTooltip(player, metricId, value, total, LinkedAttribution(context)));
+                        DashboardTooltip.SetRow(playerHeader,
+                            PlayerMetricTooltip(player, metricId, value, total));
                         if (!singleLine)
                         {
                             var stack = new VBoxContainer();
@@ -1970,8 +1998,11 @@ namespace STS2RitsuMetrics.Ui
             {
                 var percent = value > 0m ? $"{source.Value / value:P1}" : "—";
                 return new ReconciledRow($"source:{source.SourceKey}",
-                    string.Join("\u001e", MeterStyleFingerprint(context), source.DisplayName, LinkedAttribution(context),
-                        string.Join('|', AttributionDisplay.Children(player, metricId, source.SourceKey).Select(child => child.SourceKey)),
+                    string.Join("\u001e", MeterStyleFingerprint(context), source.DisplayName,
+                        LinkedAttribution(context),
+                        string.Join('|',
+                            AttributionDisplay.Children(player, metricId, source.SourceKey)
+                                .Select(child => child.SourceKey)),
                         _expandedSources.Contains($"{player.PlayerKey}:{metricId}:{source.SourceKey}")),
                     () => SourceMeter(context, player, metricId, source,
                         $"{Format(source.Value)}  ·  {percent}  ·  ×{source.Occurrences}",
@@ -2055,10 +2086,12 @@ namespace STS2RitsuMetrics.Ui
         {
             var useLegacyFallback = ShouldUseLegacyFallback(snapshot, metricId);
             if (!splitSummons)
-                return snapshot.Players
-                    .Select(player => ResolveMeterEntry(player, metricId, useLegacyFallback))
-                    .OrderByDescending(item => item.Value)
-                    .ToArray();
+                return
+                [
+                    .. snapshot.Players
+                        .Select(player => ResolveMeterEntry(player, metricId, useLegacyFallback))
+                        .OrderByDescending(item => item.Value),
+                ];
 
             var entries = new List<MeterEntry>();
             foreach (var player in snapshot.Players)
@@ -2104,7 +2137,7 @@ namespace STS2RitsuMetrics.Ui
                 }));
             }
 
-            return entries.OrderByDescending(item => item.Value).ToArray();
+            return [.. entries.OrderByDescending(item => item.Value)];
         }
 
         private static bool IsSummonObservation(MetricObservation observation)
@@ -2131,7 +2164,7 @@ namespace STS2RitsuMetrics.Ui
 
             var hasLegacyDamage = snapshot.Players.Any(player => player.Totals.ContainsKey(MetricIds.DamageDealt));
             var hasOutputDamageSemantics = (snapshot.Timeline ?? []).Any(item => item.Damage is
-            { BlockedAmount: > 0m } damage && damage.EffectiveAmount > damage.HpLost);
+                { BlockedAmount: > 0m } damage && damage.EffectiveAmount > damage.HpLost);
             return hasLegacyDamage && !hasOutputDamageSemantics;
         }
 
@@ -2400,6 +2433,7 @@ namespace STS2RitsuMetrics.Ui
                 var player = ranked[index];
                 var survival = SnapshotStatistics.Survival(snapshot, player.PlayerNetId);
                 var taken = survival.PlayerHpLost;
+                // ReSharper disable once UseDeconstruction
                 var incoming = SnapshotAnalysisCache.Get(snapshot).Incoming(player);
                 var blocked = incoming.EffectiveBlock;
                 var accent = playerAccents[player.PlayerKey];
@@ -2450,7 +2484,7 @@ namespace STS2RitsuMetrics.Ui
                             $"{Format(incoming.SelfHpLost)} · {incoming.SelfHpLossRatio:P1}",
                             context.Style.WarningColor, context.Style));
                     card.AddChild(statistics);
-                    if (incoming.Sources.Count > 0)
+                    if (incoming.Sources.Count == 0) return Surface(card, context.Style, accent);
                     {
                         card.AddChild(Label(ModLocalization.Get("analysis.incomingHpSources",
                             "Top HP-loss sources"), context.Style, true));
@@ -2479,8 +2513,8 @@ namespace STS2RitsuMetrics.Ui
             var historyTitle = ModLocalization.Format("dashboard.incomingHistory.count",
                 "Incoming history ({0})", events.Count);
             rows.Add(new(new("__history_title",
-                string.Join('\u001e', VisualStyleFingerprint(context.Style), historyTitle, _historyExpanded),
-                () => IncomingHistoryHeader(historyTitle, _historyExpanded, context.Style, ToggleHistory)),
+                    string.Join('\u001e', VisualStyleFingerprint(context.Style), historyTitle, _historyExpanded),
+                    () => IncomingHistoryHeader(historyTitle, _historyExpanded, context.Style, ToggleHistory)),
                 context.Style.RowHeight + 7f));
             IReadOnlyList<CombatTimelineEvent> visibleEvents;
             if (_historyExpanded)
@@ -2572,7 +2606,7 @@ namespace STS2RitsuMetrics.Ui
                    timelineEvent.Damage?.BlockedAmount > 0m;
         }
 
-        private static Control IncomingStat(
+        private static VBoxContainer IncomingStat(
             string caption,
             string value,
             string color,
@@ -2600,12 +2634,13 @@ namespace STS2RitsuMetrics.Ui
 
         private static string ReceivedHistoryValue(decimal hpLost, decimal blocked)
         {
-            if (hpLost > 0m && blocked > 0m)
-                return ModLocalization.Format("dashboard.received.historyValue",
-                    "Lost {0} HP · Blocked {1}", Format(hpLost), Format(blocked));
-            if (hpLost > 0m)
-                return ModLocalization.Format("dashboard.received.historyHpLost", "Lost {0} HP", Format(hpLost));
-            return ModLocalization.Format("dashboard.received.historyBlocked", "Blocked {0}", Format(blocked));
+            return hpLost switch
+            {
+                > 0m when blocked > 0m => ModLocalization.Format("dashboard.received.historyValue",
+                    "Lost {0} HP · Blocked {1}", Format(hpLost), Format(blocked)),
+                > 0m => ModLocalization.Format("dashboard.received.historyHpLost", "Lost {0} HP", Format(hpLost)),
+                _ => ModLocalization.Format("dashboard.received.historyBlocked", "Blocked {0}", Format(blocked)),
+            };
         }
     }
 
@@ -2929,6 +2964,7 @@ namespace STS2RitsuMetrics.Ui
                     _options.CheckedItems.Add(3);
                 _options.AddLocalizedItem("timeline.view.latest", "Back to latest");
             }
+
             _options.Select(-1);
         }
 
@@ -2946,6 +2982,7 @@ namespace STS2RitsuMetrics.Ui
                         else
                             _collapsed.Remove(eventId);
                     }
+
                     RefreshOptions();
                     break;
                 case 2:
@@ -3013,7 +3050,7 @@ namespace STS2RitsuMetrics.Ui
         {
             var window = timelineEvents.ToArray();
             BuildTreeState(window);
-            return OrderCausally(window).Where(IsVisible).ToArray();
+            return [.. OrderCausally(window).Where(IsVisible)];
         }
 
         protected override Control CreateRow(CombatTimelineEvent timelineEvent, DashboardStyleDefinition style)
@@ -3053,8 +3090,10 @@ namespace STS2RitsuMetrics.Ui
 
             var ancestors = _ancestorsByEventId.GetValueOrDefault(timelineEvent.EventId) ?? [];
             if (ancestors.Length > 0)
-                row.AddChild(new TimelineHierarchyGuide(ancestors.Select(ancestor =>
-                    ColorOf(Accent(style, StableColorIndex(ancestor)))).ToArray(), MaxVisibleDepth));
+                row.AddChild(new TimelineHierarchyGuide([
+                    .. ancestors.Select(ancestor =>
+                        ColorOf(Accent(style, StableColorIndex(ancestor)))),
+                ], MaxVisibleDepth));
             if (ancestors.Length > MaxVisibleDepth)
             {
                 var depth = Label($"L{ancestors.Length}", style, true, Math.Max(9, style.FontSize - 2));
@@ -3086,7 +3125,7 @@ namespace STS2RitsuMetrics.Ui
             else
             {
                 row.AddChild(new Control
-                { CustomMinimumSize = new(40f, 0f), MouseFilter = Control.MouseFilterEnum.Ignore });
+                    { CustomMinimumSize = new(40f, 0f), MouseFilter = Control.MouseFilterEnum.Ignore });
             }
 
             var label = TruncatedLabel(RowText(timelineEvent), style,
@@ -3357,7 +3396,8 @@ namespace STS2RitsuMetrics.Ui
                             RefreshLastPreservingScroll();
                         }));
                         if (expanded)
-                            group.AddChild(DamageEventDetails(timelineEvent, context.Style, LinkedAttribution(context)));
+                            group.AddChild(DamageEventDetails(timelineEvent, context.Style,
+                                LinkedAttribution(context)));
                         return group;
                     });
                 var contributionCount = timelineEvent.Damage!.Contributions.Count(item =>

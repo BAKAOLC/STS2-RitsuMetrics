@@ -63,6 +63,7 @@ namespace STS2RitsuMetrics.Ui
             foreach (var child in control.GetChildren().OfType<Control>())
                 ClearChild(child);
             Set(control, lines, badge);
+            return;
 
             static void ClearChild(Control child)
             {
@@ -168,6 +169,9 @@ namespace STS2RitsuMetrics.Ui
         private float _bodyHeight;
         private string? _displayedText;
         private string? _displayedBadge;
+        private Rect2 _anchor;
+        private Vector2 _viewport;
+        private float _maximumHeight;
 
         internal DashboardTooltipCard()
         {
@@ -203,7 +207,7 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             _body.AddThemeConstantOverride("separation", 8);
-            _scroll = new ScrollContainer
+            _scroll = new()
             {
                 HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
                 VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
@@ -238,6 +242,7 @@ namespace STS2RitsuMetrics.Ui
                 if (Visible && ReferenceEquals(_displayedOwner, owner)) ShowContent(owner, text, badge);
                 return;
             }
+
             if (_hovered[index].Text == text && _hovered[index].Badge == badge) return;
             _hovered[index] = (owner, text, badge);
             if (index == _hovered.Count - 1) ShowCurrent();
@@ -266,14 +271,20 @@ namespace STS2RitsuMetrics.Ui
                 Close();
                 return;
             }
+
+            if (_hovered.Count == 0 || ReferenceEquals(_hovered[^1].Owner, _displayedOwner))
+                ShowContent(_displayedOwner, _displayedText!, _displayedBadge);
             // Rect hit testing includes the scroll area and grabber, unlike parent MouseExited signals.
             var pointer = GetGlobalMousePosition();
             if (GetGlobalRect().HasPoint(pointer) ||
-                _hovered.Any(item => IsInstanceValid(item.Owner) && item.Owner.IsVisibleInTree() && item.Owner.GetGlobalRect().HasPoint(pointer)))
+                _hovered.Any(item =>
+                    IsInstanceValid(item.Owner) && item.Owner.IsVisibleInTree() &&
+                    item.Owner.GetGlobalRect().HasPoint(pointer)))
             {
                 _leaveElapsed = 0d;
                 return;
             }
+
             _leaveElapsed += delta;
             if (_leaveElapsed >= 0.4d) Close();
         }
@@ -289,18 +300,26 @@ namespace STS2RitsuMetrics.Ui
 
         private void ShowContent(Control owner, string text, string? badge)
         {
+            var anchor = PlacementAnchor(owner);
+            var viewport = owner.GetViewportRect().Size;
             if (Visible && ReferenceEquals(_displayedOwner, owner) &&
-                _displayedText == text && _displayedBadge == badge) return;
+                _displayedText == text && _displayedBadge == badge &&
+                _anchor == anchor && _viewport == viewport) return;
+            _anchor = anchor;
+            _viewport = viewport;
             var scrollOffset = ReferenceEquals(_displayedOwner, owner) ? _scroll.ScrollVertical : 0;
             var lines = text.Split('\n', 2, StringSplitOptions.TrimEntries);
             _title.Text = lines[0];
             _badge.Text = badge ?? string.Empty;
             _badge.Visible = !string.IsNullOrEmpty(badge);
             var bodyText = lines.Length > 1 ? lines[1] : string.Empty;
-            var viewport = owner.GetViewportRect().Size;
             var naturalWidth = bodyText.Split('\n').Select(line => MeasureWidth(line.Replace("：", ": "), false))
                 .DefaultIfEmpty(0f).Max() + HorizontalContentMargin * 2 + 32f;
             _currentWidth = Math.Min(Math.Max(TooltipWidth, naturalWidth), Math.Min(560f, viewport.X - Gap * 2));
+            var bounds = TooltipBounds(anchor, new(_currentWidth, Math.Min(520f, viewport.Y * 0.65f)), viewport);
+            _currentWidth = Math.Max(1f, bounds.Size.X);
+            _maximumHeight = bounds.Size.Y;
+            CustomMinimumSize = new(_currentWidth, 0f);
             BuildBody(bodyText);
             _body.Visible = _body.GetChildCount() > 0;
             _body.CustomMinimumSize = new(_currentWidth - HorizontalContentMargin * 2 - 16f, 0f);
@@ -318,10 +337,9 @@ namespace STS2RitsuMetrics.Ui
             if (revision != _showRevision ||
                 !IsInstanceValid(owner) || !owner.IsInsideTree() || !owner.IsVisibleInTree())
                 return;
-            Size = new(_currentWidth, Math.Min(Math.Min(520f, owner.GetViewportRect().Size.Y * 0.65f),
+            Size = new(_currentWidth, Math.Min(_maximumHeight,
                 Math.Max(1f, _bodyHeight + _title.GetCombinedMinimumSize().Y + 34f)));
-            if (!ReferenceEquals(_displayedOwner, owner)) PositionNextTo(owner);
-            else Position = ClampToViewport(Position, owner.GetViewportRect().Size);
+            Position = TooltipBounds(PlacementAnchor(owner), Size, owner.GetViewportRect().Size).Position;
             _scroll.ScrollVertical = scrollOffset;
             _displayedOwner = owner;
             _displayedText = text;
@@ -338,6 +356,7 @@ namespace STS2RitsuMetrics.Ui
                 _body.RemoveChild(child);
                 child.QueueFree();
             }
+
             _bodyHeight = 0f;
             var width = _currentWidth - HorizontalContentMargin * 2 - 16f;
             var index = 0;
@@ -351,6 +370,7 @@ namespace STS2RitsuMetrics.Ui
                     Add(section, SizeLabel(section, width));
                     continue;
                 }
+
                 var name = line[..separator].Trim();
                 var value = line[(separator + 1)..].Trim();
                 var fields = value.Split(" · ");
@@ -365,8 +385,11 @@ namespace STS2RitsuMetrics.Ui
                 {
                     AddPair(name, value, index == 0);
                 }
+
                 index++;
             }
+
+            return;
 
             void Add(Control control, float height)
             {
@@ -411,7 +434,8 @@ namespace STS2RitsuMetrics.Ui
         {
             var font = label.GetThemeFont("font");
             var size = label.GetThemeFontSize("font_size");
-            var height = MathF.Ceiling(font.GetMultilineStringSize(label.Text, HorizontalAlignment.Left, width, size).Y);
+            var height =
+                MathF.Ceiling(font.GetMultilineStringSize(label.Text, HorizontalAlignment.Left, width, size).Y);
             label.SizeFlagsHorizontal = SizeFlags.Fill;
             label.CustomMinimumSize = new(width, height);
             return height;
@@ -419,52 +443,48 @@ namespace STS2RitsuMetrics.Ui
 
         private static Label TextLabel(string text, bool emphasized)
         {
-            var label = new Label { Text = text, MouseFilter = MouseFilterEnum.Ignore,
+            var label = new Label
+            {
+                Text = text, MouseFilter = MouseFilterEnum.Ignore,
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                AutowrapMode = TextServer.AutowrapMode.WordSmart };
-            label.AddThemeFontOverride("font", emphasized ? DashboardControlTheme.EmphasisFont : DashboardControlTheme.BodyFont);
-            label.AddThemeFontSizeOverride("font_size", emphasized ? DashboardControlTheme.SecondaryFontSize + 3 : DashboardControlTheme.CaptionFontSize);
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            };
+            label.AddThemeFontOverride("font",
+                emphasized ? DashboardControlTheme.EmphasisFont : DashboardControlTheme.BodyFont);
+            label.AddThemeFontSizeOverride("font_size",
+                emphasized ? DashboardControlTheme.SecondaryFontSize + 3 : DashboardControlTheme.CaptionFontSize);
             label.AddThemeColorOverride("font_color", new(emphasized ? "F1F5FAFF" : "9DB0C5FF"));
             return label;
         }
 
-        private void PositionNextTo(Control owner)
+        private static Rect2 PlacementAnchor(Control owner)
         {
-            var anchor = owner.GetGlobalRect();
-            var viewport = owner.GetViewportRect().Size;
+            for (Node? node = owner; node != null; node = node.GetParent())
+                if (node is DashboardWindow window)
+                    return window.GetGlobalRect();
+            return owner.GetGlobalRect();
+        }
+
+        internal static Rect2 TooltipBounds(Rect2 anchor, Vector2 size, Vector2 viewport)
+        {
             var placeRight = anchor.GetCenter().X <= viewport.X / 2f;
-            var alignedY = anchor.Position.Y;
-            var primary = ClampToViewport(new(
-                placeRight ? anchor.End.X + Gap : anchor.Position.X - Size.X - Gap, alignedY), viewport);
-            var secondary = ClampToViewport(new(
-                placeRight ? anchor.Position.X - Size.X - Gap : anchor.End.X + Gap, alignedY), viewport);
-            Vector2 selected;
-            if (OverlapArea(new(primary, Size), anchor) <= 0f)
-                selected = primary;
-            else if (OverlapArea(new(secondary, Size), anchor) <= 0f)
-                selected = secondary;
-            else
-                selected = ClampToViewport(new(anchor.GetCenter().X - Size.X / 2f,
-                    anchor.GetCenter().Y <= viewport.Y / 2f
-                        ? anchor.End.Y + Gap
-                        : anchor.Position.Y - Size.Y - Gap), viewport);
-            Position = new(MathF.Round(selected.X), MathF.Round(selected.Y));
-        }
-
-        private Vector2 ClampToViewport(Vector2 position, Vector2 viewport)
-        {
-            var maximumX = Math.Max(Gap, viewport.X - Size.X - Gap);
-            var maximumY = Math.Max(Gap, viewport.Y - Size.Y - Gap);
-            return new(Math.Clamp(position.X, Gap, maximumX), Math.Clamp(position.Y, Gap, maximumY));
-        }
-
-        private static float OverlapArea(Rect2 first, Rect2 second)
-        {
-            var width = Math.Max(0f, Math.Min(first.End.X, second.End.X) -
-                                     Math.Max(first.Position.X, second.Position.X));
-            var height = Math.Max(0f, Math.Min(first.End.Y, second.End.Y) -
-                                      Math.Max(first.Position.Y, second.Position.Y));
-            return width * height;
+            var usableWidth = Math.Max(0f, viewport.X - Gap * 2);
+            var usableHeight = Math.Max(0f, viewport.Y - Gap * 2);
+            var left = new Rect2(Gap, Gap, Math.Max(0f, anchor.Position.X - Gap * 2), usableHeight);
+            var right = new Rect2(anchor.End.X + Gap, Gap,
+                Math.Max(0f, viewport.X - anchor.End.X - Gap * 2), usableHeight);
+            var below = new Rect2(Gap, anchor.End.Y + Gap, usableWidth,
+                Math.Max(0f, viewport.Y - anchor.End.Y - Gap * 2));
+            var above = new Rect2(Gap, Gap, usableWidth, Math.Max(0f, anchor.Position.Y - Gap * 2));
+            var areas = placeRight ? new[] { right, left, below, above } : [left, right, below, above];
+            var area = areas.MaxBy(candidate =>
+                Math.Min(size.X, candidate.Size.X) * Math.Min(size.Y, candidate.Size.Y));
+            var fitted = new Vector2(Math.Min(size.X, area.Size.X), Math.Min(size.Y, area.Size.Y));
+            var x = area == left ? area.End.X - fitted.X :
+                area == right ? area.Position.X : anchor.GetCenter().X - fitted.X / 2f;
+            var y = area == above ? area.End.Y - fitted.Y : area == below ? area.Position.Y : anchor.Position.Y;
+            return new(new(Math.Clamp(x, area.Position.X, area.End.X - fitted.X),
+                Math.Clamp(y, area.Position.Y, area.End.Y - fitted.Y)), fitted);
         }
 
         private static StyleBoxFlat TooltipStyle()

@@ -17,17 +17,27 @@ namespace STS2RitsuMetrics.Core
 
         internal static CombatSnapshot Project(CombatSnapshot snapshot, bool linked) => snapshot with
         {
-            Players = snapshot.Players.Select(player => Project(player, linked)).ToArray(),
-            Events = linked ? snapshot.Events : snapshot.Events.Select(observation =>
-            {
-                if (!observation.Tags.TryGetValue("view.direct.key", out var key)) return observation;
-                Enum.TryParse<AnalyticsSourceKind>(observation.Tags.GetValueOrDefault("view.direct.kind"), out var kind);
-                return observation with
-                {
-                    Source = new(key, kind, observation.Tags.GetValueOrDefault("view.direct.model", string.Empty),
-                        observation.Tags.GetValueOrDefault("view.direct.name", key)),
-                };
-            }).ToArray(),
+            Players = [.. snapshot.Players.Select(player => Project(player, linked))],
+            Events = linked
+                ? snapshot.Events
+                :
+                [
+                    .. snapshot.Events.Select(observation =>
+                    {
+                        if (!observation.Tags.TryGetValue("view.direct.key", out var key)) return observation;
+                        var kind = Enum.TryParse<AnalyticsSourceKind>(
+                            observation.Tags.GetValueOrDefault("view.direct.kind"),
+                            out var parsedKind)
+                            ? parsedKind
+                            : AnalyticsSourceKind.Unknown;
+                        return observation with
+                        {
+                            Source = new(key, kind,
+                                observation.Tags.GetValueOrDefault("view.direct.model", string.Empty),
+                                observation.Tags.GetValueOrDefault("view.direct.name", key)),
+                        };
+                    }),
+                ],
         };
 
         internal static IReadOnlyDictionary<string, string> Tags(IReadOnlyDictionary<string, string> tags,
@@ -47,32 +57,23 @@ namespace STS2RitsuMetrics.Core
 
         internal static PlayerMetricSnapshot Project(PlayerMetricSnapshot player, bool linked)
         {
-            var sources = new Dictionary<string, IReadOnlyList<SourceMetricSnapshot>>(player.Sources, StringComparer.Ordinal);
-            foreach (var metric in new[] { MetricIds.DamageDealt, MetricIds.DamageContribution,
-                         MetricIds.EffectiveHpDamageDealt, MetricIds.Overkill, MetricIds.DamageAmplified })
+            var sources =
+                new Dictionary<string, IReadOnlyList<SourceMetricSnapshot>>(player.Sources, StringComparer.Ordinal);
+            foreach (var metric in new[]
+                     {
+                         MetricIds.DamageDealt, MetricIds.DamageContribution,
+                         MetricIds.EffectiveHpDamageDealt, MetricIds.Overkill, MetricIds.DamageAmplified,
+                     })
                 if (!sources.ContainsKey(ComparisonPrefix + metric))
                 {
                     var key = metric is MetricIds.DamageDealt or MetricIds.EffectiveHpDamageDealt
-                        && player.Sources.ContainsKey(DirectPrefix + metric) ? DirectPrefix + metric : metric;
+                              && player.Sources.ContainsKey(DirectPrefix + metric)
+                        ? DirectPrefix + metric
+                        : metric;
                     if (player.Sources.TryGetValue(key, out var values)) sources[ComparisonPrefix + metric] = values;
                 }
-            if (linked)
-            {
-                var totals = new Dictionary<string, decimal>(player.Totals, StringComparer.Ordinal);
-                foreach (var (metric, contribution) in new[]
-                         {
-                             (MetricIds.DamageDealt, MetricIds.DamageContribution),
-                             (MetricIds.EffectiveHpDamageDealt, MetricIds.EffectiveHpDamageContribution),
-                         })
-                    if (player.Sources.TryGetValue(contribution, out var credited))
-                    {
-                        sources[metric] = credited;
-                        if (player.Totals.TryGetValue(contribution, out var total)) totals[metric] = total;
-                        if (player.Sources.TryGetValue(ChildrenPrefix + contribution, out var children))
-                            sources[ChildrenPrefix + metric] = children;
-                    }
-                return player with { Sources = sources, Totals = totals };
-            }
+
+            if (linked) return player with { Sources = sources };
             foreach (var (key, value) in player.Sources)
                 if (key.StartsWith(DirectPrefix, StringComparison.Ordinal))
                     sources[key[DirectPrefix.Length..]] = value;
@@ -80,13 +81,18 @@ namespace STS2RitsuMetrics.Core
         }
 
         internal static IReadOnlyList<SourceMetricSnapshot> Children(PlayerMetricSnapshot player, string metric,
-            string source) => (player.Sources.GetValueOrDefault(ChildrenPrefix + metric) ?? [])
+            string source) =>
+        [
+            .. (player.Sources.GetValueOrDefault(ChildrenPrefix + metric) ?? [])
             .Where(child => child.SourceKey.StartsWith(source + "\u001f", StringComparison.Ordinal))
-            .OrderByDescending(child => child.Value).ToArray();
+            .OrderByDescending(child => child.Value),
+        ];
 
-        internal static bool Supports(string metric) => metric is MetricIds.DamageDealt or MetricIds.DamageContribution or
+        internal static bool Supports(string metric) => metric is MetricIds.DamageDealt or MetricIds.DamageContribution
+            or
             MetricIds.EffectiveHpDamageDealt or MetricIds.EffectiveHpDamageContribution or MetricIds.DamageAmplified or
-            MetricIds.BlockGained or MetricIds.BlockProvided or MetricIds.DefenseContribution or MetricIds.DamagePrevented or
+            MetricIds.BlockGained or MetricIds.BlockProvided or MetricIds.DefenseContribution
+            or MetricIds.DamagePrevented or
             MetricIds.DamageMitigated or MetricIds.HealingContribution;
     }
 }
