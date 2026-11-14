@@ -25,8 +25,11 @@ namespace STS2RitsuMetrics.Ui
         private readonly Label _description;
         private readonly DashboardDropdown _fontSize;
 
-        private readonly string[] _fontSizes = Enumerable.Range(12, 13)
-            .Select(value => value.ToString(CultureInfo.InvariantCulture)).ToArray();
+        private readonly string[] _fontSizes =
+        [
+            .. Enumerable.Range(12, 13)
+                .Select(value => value.ToString(CultureInfo.InvariantCulture)),
+        ];
 
         private readonly Button _fullOpacityOnHover;
         private readonly Button _linkedAttribution;
@@ -197,7 +200,7 @@ namespace STS2RitsuMetrics.Ui
                 return;
             var selectedDashboard = Selected(_dashboard, _dashboardIds);
             var definitions = _registry.Definitions.ToArray();
-            _dashboardIds = definitions.Select(item => item.Id).ToArray();
+            _dashboardIds = [.. definitions.Select(item => item.Id)];
             _dashboard.Clear();
             foreach (var definition in definitions)
                 _dashboard.AddLocalizedItem(definition.TitleLocalizationKey, definition.FallbackTitle);
@@ -209,7 +212,7 @@ namespace STS2RitsuMetrics.Ui
                 .ThenBy(item => ModLocalization.Get(item.NameLocalizationKey, item.FallbackName),
                     StringComparer.CurrentCulture)
                 .ToArray();
-            _metricIds = metrics.Select(item => item.Id).ToArray();
+            _metricIds = [.. metrics.Select(item => item.Id)];
             _metric.Clear();
             foreach (var metric in metrics)
                 _metric.AddLocalizedItem(metric.NameLocalizationKey, metric.FallbackName);
@@ -234,7 +237,9 @@ namespace STS2RitsuMetrics.Ui
             _backgroundOpacity.SetValue(ModData.Settings.OpacityPercent);
             SetFullOpacityOnHover(true);
             _linkedAttribution.ButtonPressed = ModData.Settings.AttributeTriggeredEffects;
-            _linkedAttribution.Text = ModLocalization.Get(_linkedAttribution.ButtonPressed ? "attribution.linked" : "attribution.direct", "Direct");
+            _linkedAttribution.Text =
+                ModLocalization.Get(_linkedAttribution.ButtonPressed ? "attribution.linked" : "attribution.direct",
+                    "Direct");
             _title.Text = ModLocalization.Get("dashboard.createTitle", "New floating dashboard");
             _submit.Text = ModLocalization.Get("dashboard.createConfirm", "Create dashboard");
             UpdateSelectedDashboard();
@@ -271,7 +276,9 @@ namespace STS2RitsuMetrics.Ui
             SetFullOpacityOnHover(DashboardPresentation.FullOpacityOnHover(info.Parameters));
             _linkedAttribution.ButtonPressed = info.Parameters.GetValueOrDefault(AttributionDisplay.ModeParameter,
                 ModData.Settings.AttributeTriggeredEffects ? "true" : "false") == "true";
-            _linkedAttribution.Text = ModLocalization.Get(_linkedAttribution.ButtonPressed ? "attribution.linked" : "attribution.direct", "Direct");
+            _linkedAttribution.Text =
+                ModLocalization.Get(_linkedAttribution.ButtonPressed ? "attribution.linked" : "attribution.direct",
+                    "Direct");
             _title.Text = ModLocalization.Get("dashboard.editTitle", "Configure dashboard");
             _submit.Text = ModLocalization.Get("dashboard.applyChanges", "Apply changes");
             UpdateSelectedDashboard();
@@ -346,6 +353,7 @@ namespace STS2RitsuMetrics.Ui
                 : ModLocalization.Get(definition.DescriptionLocalizationKey, definition.FallbackDescription);
             var needsMetric = dashboardId == BuiltInDashboardIds.Meter;
             var supportsSummons = dashboardId is BuiltInDashboardIds.Meter or
+                BuiltInDashboardIds.DamageDealt or BuiltInDashboardIds.EffectiveHpDamageDealt or
                 BuiltInDashboardIds.DamageContribution or BuiltInDashboardIds.EffectiveHpDamageContribution or
                 BuiltInDashboardIds.DefenseContribution;
             _metricField.Visible = needsMetric;
@@ -489,7 +497,9 @@ namespace STS2RitsuMetrics.Ui
             _backgroundOpacity.SetValue(ModData.Settings.OpacityPercent);
             SetFullOpacityOnHover(true);
             _linkedAttribution.ButtonPressed = ModData.Settings.AttributeTriggeredEffects;
-            _linkedAttribution.Text = ModLocalization.Get(_linkedAttribution.ButtonPressed ? "attribution.linked" : "attribution.direct", "Direct");
+            _linkedAttribution.Text =
+                ModLocalization.Get(_linkedAttribution.ButtonPressed ? "attribution.linked" : "attribution.direct",
+                    "Direct");
             PreviewOpacity();
         }
 

@@ -14,6 +14,8 @@ namespace STS2RitsuMetrics.Api
     {
         public const string Overview = "ritsumetrics.overview";
         public const string Meter = "ritsumetrics.meter";
+        public const string DamageDealt = "ritsumetrics.damage-dealt";
+        public const string EffectiveHpDamageDealt = "ritsumetrics.effective-hp-damage-dealt";
         public const string DamageContribution = "ritsumetrics.damage-contribution";
         public const string EffectiveHpDamageContribution = "ritsumetrics.effective-hp-damage-contribution";
         public const string DefenseContribution = "ritsumetrics.defense-contribution";

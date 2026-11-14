@@ -228,7 +228,9 @@ namespace STS2RitsuMetrics.Ui
                 BuiltInDashboardIds.TurnAnalysis,
                 BuiltInDashboardIds.RunTrends,
                 BuiltInDashboardIds.CombatRecords,
+                BuiltInDashboardIds.DamageDealt,
                 BuiltInDashboardIds.DamageContribution,
+                BuiltInDashboardIds.EffectiveHpDamageDealt,
                 BuiltInDashboardIds.EffectiveHpDamageContribution,
                 BuiltInDashboardIds.DefenseContribution,
                 BuiltInDashboardIds.Meter,
@@ -241,7 +243,7 @@ namespace STS2RitsuMetrics.Ui
                 var index = Array.IndexOf(order, definition.Id);
                 return index < 0 ? int.MaxValue : index;
             }).ThenBy(definition => definition.Id, StringComparer.Ordinal).ToArray();
-            _dashboardIds = definitions.Select(definition => definition.Id).ToArray();
+            _dashboardIds = [.. definitions.Select(definition => definition.Id)];
             _dashboard.Clear();
             foreach (var definition in definitions)
                 _dashboard.AddLocalizedItem(definition.TitleLocalizationKey, definition.FallbackTitle);
@@ -253,7 +255,7 @@ namespace STS2RitsuMetrics.Ui
                 .ThenBy(metric => ModLocalization.Get(metric.NameLocalizationKey, metric.FallbackName),
                     StringComparer.CurrentCulture)
                 .ToArray();
-            _metricIds = metrics.Select(metric => metric.Id).ToArray();
+            _metricIds = [.. metrics.Select(metric => metric.Id)];
             _metric.Clear();
             foreach (var metric in metrics)
                 _metric.AddLocalizedItem(metric.NameLocalizationKey, metric.FallbackName);
@@ -282,7 +284,7 @@ namespace STS2RitsuMetrics.Ui
                     runs[index] = live;
             }
 
-            _runs = runs.OrderByDescending(run => run.StartedAtUtc).ToArray();
+            _runs = [.. runs.OrderByDescending(run => run.StartedAtUtc)];
             _activeRunId = live?.RunId;
             _liveHistorySignature = live == null ? 0 : HistoryStructureSignature(live);
             _historyRevision++;
@@ -393,7 +395,7 @@ namespace STS2RitsuMetrics.Ui
                 var orderedCombats = run.Combats.OrderByDescending(combat => combat.StartedAtUtc).ToArray();
                 var matchingCombats = search.Length == 0
                     ? orderedCombats
-                    : orderedCombats.Where(combat => MatchesSearch(combat, search)).ToArray();
+                    : [.. orderedCombats.Where(combat => MatchesSearch(combat, search))];
                 if (matchingCombats.Length == 0 && search.Length > 0)
                     continue;
                 matchedRuns++;
@@ -545,15 +547,17 @@ namespace STS2RitsuMetrics.Ui
 
         private static PlayerMetricSnapshot[] RunPlayerSnapshots(RunSnapshot run)
         {
-            return run.Combats.SelectMany(combat => combat.Players)
-                .GroupBy(player => player.PlayerKey, StringComparer.Ordinal)
-                .Select(group => group.LastOrDefault(player =>
-                                     !string.IsNullOrWhiteSpace(player.IdentityColor)) ??
-                                 group.Last())
-                .OrderBy(player => player.PlayerNetId.HasValue ? 0 : 1)
-                .ThenBy(player => player.PlayerNetId)
-                .ThenBy(player => player.PlayerKey, StringComparer.Ordinal)
-                .ToArray();
+            return
+            [
+                .. run.Combats.SelectMany(combat => combat.Players)
+                    .GroupBy(player => player.PlayerKey, StringComparer.Ordinal)
+                    .Select(group => group.LastOrDefault(player =>
+                                         !string.IsNullOrWhiteSpace(player.IdentityColor)) ??
+                                     group.Last())
+                    .OrderBy(player => player.PlayerNetId.HasValue ? 0 : 1)
+                    .ThenBy(player => player.PlayerNetId)
+                    .ThenBy(player => player.PlayerKey, StringComparer.Ordinal),
+            ];
         }
 
         private static IReadOnlyDictionary<string, string> RunPlayerColors(

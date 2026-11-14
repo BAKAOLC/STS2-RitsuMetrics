@@ -60,6 +60,12 @@ namespace STS2RitsuMetrics.Ui
                 () => new OverviewRenderer());
             Register(registry, BuiltInDashboardIds.Meter, "dashboard.meter", "Metric meter",
                 "Per-player meter with source breakdown", 400f, 360f, () => new MetricMeterRenderer());
+            Register(registry, BuiltInDashboardIds.DamageDealt, "metric.damageDealt", "Applied damage (AD)",
+                "Applied HP and block damage by player and source", 400f, 360f,
+                () => new MetricMeterRenderer(MetricIds.DamageDealt));
+            Register(registry, BuiltInDashboardIds.EffectiveHpDamageDealt, "metric.effectiveHpDamageDealt",
+                "HP damage (HP-AD)", "Applied HP damage by player and source", 400f, 360f,
+                () => new MetricMeterRenderer(MetricIds.EffectiveHpDamageDealt));
             Register(registry, BuiltInDashboardIds.DamageContribution, "dashboard.damageContribution",
                 "Responsibility damage (RD)",
                 "Applied HP + Block damage redistributed among base damage and positive modifiers", 400f,
