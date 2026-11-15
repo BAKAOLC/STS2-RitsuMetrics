@@ -93,7 +93,11 @@ namespace STS2RitsuMetrics.Data.Models
                         combat.EndedAtUtc,
                         combat.Completed,
                         combat.RoundCount,
-                        AnalysisSnapshotSelector.SummarizeCombat(combat).Players.ToList()));
+                        [
+                            .. AnalysisSnapshotSelector.SummarizeCombat(HistoricalDamageCorrection.Correct(combat))
+                                .Players,
+                        ],
+                        HistoricalDamageCorrection.SummaryRevision));
                     uncompressedBytes = checked(uncompressedBytes + storedCombat.UncompressedLength);
                     storedBytes = checked(storedBytes + storedCombat.StoredLength);
                 }
@@ -338,7 +342,9 @@ namespace STS2RitsuMetrics.Data.Models
                         reference.EndedAtUtc,
                         reference.Completed,
                         reference.RoundCount,
-                        reference.Players ?? [],
+                        reference.SummaryRevision == HistoricalDamageCorrection.SummaryRevision
+                            ? reference.Players ?? []
+                            : [],
                         [],
                         []);
                     CachePreparedCombat(storedRun.RunId, combat,
@@ -716,7 +722,8 @@ namespace STS2RitsuMetrics.Data.Models
             DateTimeOffset? EndedAtUtc,
             bool Completed,
             int RoundCount,
-            List<PlayerMetricSnapshot>? Players = null);
+            List<PlayerMetricSnapshot>? Players = null,
+            int SummaryRevision = 0);
 
         private sealed class FileCombatLoader(JsonSerializerOptions options)
         {
@@ -872,6 +879,12 @@ namespace STS2RitsuMetrics.Data.Models
                         TryGetProperty(totals, MetricIds.DamageDealt, out var damageElement) &&
                         damageElement.ValueKind == JsonValueKind.Number)
                         damage = damageElement.GetDecimal();
+                    if (TryGetProperty(player, nameof(PlayerMetricSnapshot.Sources), out var sources) &&
+                        TryGetProperty(sources, MetricIds.DamageDealt, out var damageSources))
+                        foreach (var source in damageSources.EnumerateArray())
+                            if (String(source, nameof(SourceMetricSnapshot.ModelId)) == "WUPPY" &&
+                                TryGetProperty(source, nameof(SourceMetricSnapshot.Value), out var value))
+                                damage -= value.GetDecimal();
                     IReadOnlyDictionary<string, decimal> summaryTotals = damage == 0m
                         ? new Dictionary<string, decimal>(StringComparer.Ordinal)
                         : new Dictionary<string, decimal>(StringComparer.Ordinal)

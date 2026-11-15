@@ -712,16 +712,6 @@ namespace STS2RitsuMetrics.Ui
             var selections = new List<DashboardSelection>();
             foreach (var definition in definitions)
             {
-                switch (definition.Id)
-                {
-                    case BuiltInDashboardIds.DamageContribution:
-                        AddMetricSelection(MetricIds.DamageDealt);
-                        break;
-                    case BuiltInDashboardIds.EffectiveHpDamageContribution:
-                        AddMetricSelection(MetricIds.EffectiveHpDamageDealt);
-                        break;
-                }
-
                 if (definition.Id == BuiltInDashboardIds.Meter)
                 {
                     selections.AddRange(Main.Api.MetricDefinitions
@@ -747,7 +737,7 @@ namespace STS2RitsuMetrics.Ui
                     new Dictionary<string, string>(StringComparer.Ordinal)));
             }
 
-            _dashboardSelections = selections.ToArray();
+            _dashboardSelections = [.. selections];
             _title.Clear();
             var selected = -1;
             for (var index = 0; index < _dashboardSelections.Length; index++)
@@ -760,20 +750,6 @@ namespace STS2RitsuMetrics.Ui
 
             if (selected >= 0)
                 _title.Select(selected);
-            return;
-
-            void AddMetricSelection(string metricId)
-            {
-                var metric = Main.Api.MetricDefinitions.FirstOrDefault(candidate => candidate.Id == metricId);
-                if (metric == null)
-                    return;
-                selections.Add(new(BuiltInDashboardIds.Meter,
-                    ModLocalization.Get(metric.NameLocalizationKey, metric.FallbackName),
-                    new Dictionary<string, string>(StringComparer.Ordinal)
-                    {
-                        [DashboardParameterIds.MetricId] = metric.Id,
-                    }));
-            }
         }
 
         private void OnDashboardSelected(long index)
@@ -790,6 +766,7 @@ namespace STS2RitsuMetrics.Ui
                 Save();
                 RebuildDashboardSelector();
                 MarkDirty();
+                _host.DashboardConsumersChanged();
                 return;
             }
 
@@ -825,13 +802,15 @@ namespace STS2RitsuMetrics.Ui
                 BuiltInDashboardIds.TurnAnalysis => 7,
                 BuiltInDashboardIds.RunTrends => 8,
                 BuiltInDashboardIds.CombatRecords => 9,
-                BuiltInDashboardIds.DamageContribution => 10,
-                BuiltInDashboardIds.EffectiveHpDamageContribution => 11,
-                BuiltInDashboardIds.DefenseContribution => 12,
-                BuiltInDashboardIds.Meter => 13,
-                BuiltInDashboardIds.CardLog => 14,
-                BuiltInDashboardIds.Timeline => 15,
-                BuiltInDashboardIds.DamageBreakdown => 16,
+                BuiltInDashboardIds.DamageDealt => 10,
+                BuiltInDashboardIds.DamageContribution => 11,
+                BuiltInDashboardIds.EffectiveHpDamageDealt => 12,
+                BuiltInDashboardIds.EffectiveHpDamageContribution => 13,
+                BuiltInDashboardIds.DefenseContribution => 14,
+                BuiltInDashboardIds.Meter => 15,
+                BuiltInDashboardIds.CardLog => 16,
+                BuiltInDashboardIds.Timeline => 17,
+                BuiltInDashboardIds.DamageBreakdown => 18,
                 _ => 100,
             };
         }

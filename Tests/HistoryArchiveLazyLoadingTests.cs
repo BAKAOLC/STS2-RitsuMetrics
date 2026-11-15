@@ -164,6 +164,7 @@ namespace STS2RitsuMetrics.Tests
                 combat.Completed,
                 combat.RoundCount,
                 Players = includePlayers ? combat.Players : null,
+                SummaryRevision = 1,
             };
         }
 

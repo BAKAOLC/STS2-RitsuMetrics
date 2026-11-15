@@ -291,7 +291,7 @@ namespace STS2RitsuMetrics.Core
                 snapshot.Combats.All(combat => combat.CombatId != _pendingRestoredCombat.CombatId))
                 snapshot = snapshot with
                 {
-                    Combats = snapshot.Combats.Append(_pendingRestoredCombat.Snapshot(true)).ToArray(),
+                    Combats = [.. snapshot.Combats, _pendingRestoredCombat.Snapshot(true)],
                 };
             MetricsRepository.SaveRunSnapshot(snapshot);
             Main.Logger.Debug(
@@ -716,7 +716,7 @@ namespace STS2RitsuMetrics.Core
                 return;
             try
             {
-                var entries = history.Entries as IReadOnlyList<CombatHistoryEntry> ?? history.Entries.ToArray();
+                var entries = history.Entries as IReadOnlyList<CombatHistoryEntry> ?? [.. history.Entries];
                 if (_processedHistoryEntries > entries.Count)
                     _processedHistoryEntries = 0;
                 if (CaptureBridge.IsSpeculative)
@@ -863,6 +863,7 @@ namespace STS2RitsuMetrics.Core
                 if (triggeredShares.Length > 0)
                     attributionShares = triggeredShares;
             }
+
             var effectiveHpShares = ScaleShares(attributionShares, hpLost);
             contributions = contributions.Select(contribution => contribution with
             {
@@ -885,7 +886,7 @@ namespace STS2RitsuMetrics.Core
                         : nameof(AttributionConfidence.Heuristic))), damageDealer);
 
             var receivingPlayer = GameDescriptorFactory.Player(damageReceiver);
-            if (receivingPlayer == null)
+            if (damageReceiver.IsEnemy)
             {
                 foreach (var share in AggregateShares(attributionShares)
                              .Where(share => share.EffectiveContribution > 0m))
@@ -1014,14 +1015,14 @@ namespace STS2RitsuMetrics.Core
         private void RecordOffensiveContributions(
             Creature receiver,
             DamageCalculationCapture? calculation,
-            IReadOnlyList<DamageContribution> contributions,
+            ReadOnlyCollection<DamageContribution> contributions,
             IReadOnlyList<DamageAttributionShare> directShares,
             decimal realizedDamage,
             EntityDescriptor target,
             IReadOnlyDictionary<string, string> tags,
             string metricId)
         {
-            if (realizedDamage <= 0m || GameDescriptorFactory.Player(receiver) != null)
+            if (realizedDamage <= 0m || !receiver.IsEnemy)
                 return;
             var positive = contributions.Where(contribution => contribution.EffectiveContribution > 0m &&
                                                                DamageContributionSemantics.GetRole(contribution) !=
@@ -1032,7 +1033,7 @@ namespace STS2RitsuMetrics.Core
                 return;
 
             var realizedAmounts = DamageContributionAllocation.Scale(
-                positive.Select(item => item.EffectiveContribution).ToArray(), realizedDamage);
+                [.. positive.Select(item => item.EffectiveContribution)], realizedDamage);
             for (var index = 0; index < positive.Length; index++)
             {
                 var contribution = positive[index];
@@ -1054,7 +1055,8 @@ namespace STS2RitsuMetrics.Core
                         AttributionDisplay.Tags(ContributionTags(tags, component, share.Confidence),
                             contribution.Source, contribution.Source,
                             component == ContributionComponentIds.DamageAmplification
-                                ? contributions[0].Source.DisplayName : null));
+                                ? contributions[0].Source.DisplayName
+                                : null));
             }
         }
 
@@ -1207,6 +1209,7 @@ namespace STS2RitsuMetrics.Core
                     AttributionDisplay.Tags(tags, contribution.Source, contribution.Source,
                         calculation.Cause?.Source?.DisplayName));
             }
+
             if (isAmplification)
                 return;
             var receivingPlayer = GameDescriptorFactory.Player(receiver);
@@ -1220,7 +1223,8 @@ namespace STS2RitsuMetrics.Core
                 ];
             foreach (var share in AggregateShares(shares))
             {
-                var contributionTags = AttributionDisplay.Tags(ContributionTags(tags, ContributionComponentIds.DamageMitigation,
+                var contributionTags = AttributionDisplay.Tags(ContributionTags(tags,
+                    ContributionComponentIds.DamageMitigation,
                     share.Confidence), contribution.Source, contribution.Source);
                 Record(share.Contributor, MetricIds.DamagePrevented, share.EffectiveContribution,
                     share.Source, target, contributionTags);
@@ -1238,7 +1242,9 @@ namespace STS2RitsuMetrics.Core
             var receiver = GameDescriptorFactory.Creature(block.Receiver);
             var cardProvider = block.CardPlay is { } cardPlay
                 ? GameDescriptorFactory.Player(cardPlay.Card.Owner)
-                : cause?.Model is PowerModel ? null : GameDescriptorFactory.ModelOwner(cause?.Model);
+                : cause?.Model is PowerModel
+                    ? null
+                    : GameDescriptorFactory.ModelOwner(cause?.Model);
             var shares = ResolveAttributionShares(block.Receiver, cause?.Model, ValueProp.Unpowered, block.Amount,
                 cardProvider, source, true);
             if (block.CardPlay == null)
@@ -1247,13 +1253,15 @@ namespace STS2RitsuMetrics.Core
                 if (triggeredShares.Length > 0)
                     shares = triggeredShares;
             }
+
             if (shares.Length == 0)
                 RecordForCreature(block.Receiver, MetricIds.BlockGained, block.Amount, source, null,
                     Tags(("value_props", block.Props.ToString())));
             else
                 foreach (var share in AggregateShares(shares))
                     RecordForCreature(block.Receiver, MetricIds.BlockGained, share.EffectiveContribution,
-                        share.Source, null, AttributionDisplay.Tags(Tags(("value_props", block.Props.ToString())), source, source));
+                        share.Source, null,
+                        AttributionDisplay.Tags(Tags(("value_props", block.Props.ToString())), source, source));
             var receivingPlayer = GameDescriptorFactory.Player(block.Receiver);
             if (shares.Length == 0 && receivingPlayer != null)
                 shares =
@@ -1269,13 +1277,15 @@ namespace STS2RitsuMetrics.Core
                             MetricIds.AllyBlockProvided);
                     foreach (var share in shares)
                     {
-                        var tags = AttributionDisplay.Tags(ContributionTags(null, ContributionComponentIds.Block, share.Confidence), source, source);
+                        var tags = AttributionDisplay.Tags(
+                            ContributionTags(null, ContributionComponentIds.Block, share.Confidence), source, source);
                         Record(share.Contributor, MetricIds.BlockProvided, share.EffectiveContribution,
                             share.Source, receiver, tags);
                         Record(share.Contributor, SupportMetrics.BlockMetric(share.Contributor, receiver),
                             share.EffectiveContribution, share.Source, receiver, tags);
                     }
                 }
+
                 if (!_blockCredits.TryGetValue(block.Receiver, out var credits))
                 {
                     credits = new();
@@ -1306,6 +1316,7 @@ namespace STS2RitsuMetrics.Core
                     if (shares.Length > 0)
                         return shares;
                 }
+
                 var owner = GameDescriptorFactory.ModelOwner(ancestor.Model);
                 return owner?.Kind == AnalyticsEntityKind.Player
                     ? [new(owner, ancestor.Source, 1m, amount, AttributionConfidence.Exact, ancestor.EventId)]
@@ -1321,12 +1332,14 @@ namespace STS2RitsuMetrics.Core
             foreach (var ancestor in cause.Ancestors)
             {
                 if (ancestor.Source.Key == effect.Key || ancestor.Source.Kind is not
-                    (AnalyticsSourceKind.Card or AnalyticsSourceKind.Relic or AnalyticsSourceKind.Power or AnalyticsSourceKind.Potion))
+                        (AnalyticsSourceKind.Card or AnalyticsSourceKind.Relic or AnalyticsSourceKind.Power
+                        or AnalyticsSourceKind.Potion))
                     continue;
                 var shares = resolve(ancestor);
                 if (shares.Length > 0)
                     return shares;
             }
+
             return [];
         }
 
@@ -1358,6 +1371,7 @@ namespace STS2RitsuMetrics.Core
                         Record(share.Contributor, MetricIds.AllyDamageBlocked, share.EffectiveContribution,
                             share.Source, receivingPlayer, contributionTags);
                 }
+
                 Record(share.Contributor, MetricIds.DamagePrevented, share.EffectiveContribution, share.Source,
                     attacker, contributionTags);
                 Record(share.Contributor, MetricIds.DefenseContribution, share.EffectiveContribution, share.Source,
@@ -1491,30 +1505,37 @@ namespace STS2RitsuMetrics.Core
             if (total <= 0m)
                 return [];
             var amounts = DamageContributionAllocation.Scale(
-                shares.Select(share => share.EffectiveContribution).ToArray(), effectiveAmount);
-            return shares.Select((share, index) => share with
-            {
-                EffectiveContribution = amounts[index],
-            }).ToArray();
+                [.. shares.Select(share => share.EffectiveContribution)], effectiveAmount);
+            return
+            [
+                .. shares.Select((share, index) => share with
+                {
+                    EffectiveContribution = amounts[index],
+                }),
+            ];
         }
 
         private static DamageAttributionShare[] AggregateShares(
             IReadOnlyList<DamageAttributionShare> shares)
         {
-            return shares
-                .GroupBy(share => (share.Contributor.Key, share.Source.Key))
-                .Select(group => group.First() with
-                {
-                    Weight = group.Sum(share => share.Weight),
-                    EffectiveContribution = group.Sum(share => share.EffectiveContribution),
-                    OriginEventId = null,
-                })
-                .ToArray();
+            return
+            [
+                .. shares
+                    .GroupBy(share => (share.Contributor.Key, share.Source.Key))
+                    .Select(group => group.First() with
+                    {
+                        Weight = group.Sum(share => share.Weight),
+                        EffectiveContribution = group.Sum(share => share.EffectiveContribution),
+                        OriginEventId = null,
+                    }),
+            ];
         }
 
         private void OnCurrentHpChanged(CurrentHpChangedEvent evt)
         {
             if (evt.CombatState == null || evt.Delta == 0m)
+                return;
+            if (!evt.Creature.IsEnemy && evt.Creature.Player == null && evt.Creature.PetOwner == null)
                 return;
             if (evt.Delta > 0m)
             {
@@ -1544,6 +1565,7 @@ namespace STS2RitsuMetrics.Core
                             Record(share.Contributor, MetricIds.AllyHealing, share.EffectiveContribution,
                                 share.Source, healingTarget, contributionTags);
                     }
+
                     Record(share.Contributor, MetricIds.HealingContribution, share.EffectiveContribution,
                         share.Source, healingTarget, contributionTags);
                     Record(share.Contributor, MetricIds.DefenseContribution, share.EffectiveContribution,
@@ -1603,7 +1625,7 @@ namespace STS2RitsuMetrics.Core
                     ("doom_execution", (doomSource != null).ToString()),
                     ("attribution", contribution.Confidence.ToString())));
             var receivingPlayer = GameDescriptorFactory.Player(evt.Creature);
-            if (receivingPlayer == null)
+            if (evt.Creature.IsEnemy)
                 foreach (var share in AggregateShares(attributionShares))
                 {
                     Record(share.Contributor, MetricIds.DamageDealt, share.EffectiveContribution, share.Source, target,
@@ -2333,15 +2355,18 @@ namespace STS2RitsuMetrics.Core
                     .ThenBy(credit => credit.Source.Key, StringComparer.Ordinal)
                     .ThenBy(credit => credit.Player.Key, StringComparer.Ordinal)
                     .ThenBy(credit => credit.OriginEventId, StringComparer.Ordinal).ToArray();
-                var amounts = DamageContributionAllocation.Scale(credits.Select(credit => credit.Weight).ToArray(), effectiveAmount);
-                return credits.Select((credit, index) => new DamageAttributionShare(
+                var amounts = DamageContributionAllocation.Scale([.. credits.Select(credit => credit.Weight)],
+                    effectiveAmount);
+                return
+                [
+                    .. credits.Select((credit, index) => new DamageAttributionShare(
                         credit.Player,
                         useOriginSource ? credit.Source : source,
                         credit.Weight / total,
                         amounts[index],
                         confidence,
-                        credit.OriginEventId))
-                    .ToArray();
+                        credit.OriginEventId)),
+                ];
             }
         }
     }

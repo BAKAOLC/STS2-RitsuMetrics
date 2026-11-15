@@ -112,7 +112,8 @@ namespace STS2RitsuMetrics.Data.Models
                 if (combatId != null && combat.CombatId != combatId)
                     continue;
                 cancellationToken.ThrowIfCancellationRequested();
-                combats.Add(Project(loader?.Invoke(combat) ?? combat, includeEvents, includeTimeline));
+                combats.Add(Project(HistoricalDamageCorrection.Correct(loader?.Invoke(combat) ?? combat),
+                    includeEvents, includeTimeline));
             }
 
             return run with { Combats = combats };
@@ -146,7 +147,8 @@ namespace STS2RitsuMetrics.Data.Models
                 var materialized = combat.Players.Count > 0
                     ? combat
                     : summaryLoader?.Invoke(combat) ?? combat;
-                var summary = AnalysisSnapshotSelector.SummarizeCombat(materialized);
+                var summary =
+                    AnalysisSnapshotSelector.SummarizeCombat(HistoricalDamageCorrection.Correct(materialized));
                 combats.Add(summary);
                 if (combat.Players.Count == 0 && summary.Players.Count > 0)
                     loadedSummaries[combat.CombatId] = summary;
@@ -175,7 +177,7 @@ namespace STS2RitsuMetrics.Data.Models
                 if (!changed)
                     return current with
                     {
-                        Combats = current.Combats.Select(AnalysisSnapshotSelector.SummarizeCombat).ToArray(),
+                        Combats = [.. current.Combats.Select(AnalysisSnapshotSelector.SummarizeCombat)],
                     };
 
                 var cached = current with { Combats = cachedCombats };
@@ -198,10 +200,12 @@ namespace STS2RitsuMetrics.Data.Models
             CompletePendingLoadIfReady();
             lock (_gate)
             {
-                return _runs
-                    .Where(run => run.Combats.Any(combat => combat.Players.Count == 0))
-                    .Select(run => run.RunId)
-                    .ToArray();
+                return
+                [
+                    .. _runs
+                        .Where(run => run.Combats.Any(combat => combat.Players.Count == 0))
+                        .Select(run => run.RunId),
+                ];
             }
         }
 
@@ -355,7 +359,7 @@ namespace STS2RitsuMetrics.Data.Models
                         mergedRuns.Add(current);
 
                 DataVersion = loaded.DataVersion;
-                _runs = mergedRuns.OrderBy(run => run.StartedAtUtc).ToList();
+                _runs = [.. mergedRuns.OrderBy(run => run.StartedAtUtc)];
                 _combatLoader = loaded._combatLoader;
                 _combatSummaryLoader = loaded._combatSummaryLoader;
                 _combatStubReplaced = loaded._combatStubReplaced;
