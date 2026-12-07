@@ -401,7 +401,7 @@ namespace STS2RitsuMetrics.Core
                     else
                         archive.Runs.Add(run);
 
-                    trim = TrimToCombatLimit(archive.Runs, ModData.Settings.HistoryCombatLimit);
+                    trim = TrimToCombatLimit(archive.Runs, ModData.Settings.HistoryCombatLimit, run.RunId);
                 }, operation: "run checkpoint");
                 if (trim.RemovedCombats > 0)
                     Main.Logger.Info(
@@ -469,7 +469,7 @@ namespace STS2RitsuMetrics.Core
                     archive.Runs[targetIndex] = result.MergedRun!;
                     if (!string.Equals(source.RunId, targetRunId, StringComparison.Ordinal))
                         archive.Runs.RemoveAll(run => run.RunId == source.RunId);
-                    _ = TrimToCombatLimit(archive.Runs, ModData.Settings.HistoryCombatLimit);
+                    _ = TrimToCombatLimit(archive.Runs, ModData.Settings.HistoryCombatLimit, targetRunId);
                 }, operation: "merge run");
                 if (result.Success)
                     Main.Logger.Info(
@@ -547,7 +547,10 @@ namespace STS2RitsuMetrics.Core
 
         private static bool AreContinuousLegacySegments(RunSnapshot left, RunSnapshot right)
         {
-            if (left.IsDaily != right.IsDaily || !SamePlayerRoster(left, right))
+            if (left.IsDaily != right.IsDaily ||
+                (left.Identity != null && right.Identity != null &&
+                 !RunModeResolver.AreCompatibleIdentities(left.Identity, right.Identity)) ||
+                !SamePlayerRoster(left, right))
                 return false;
             var leftLast = left.Combats.MaxBy(combat => combat.EndedAtUtc ?? combat.StartedAtUtc)!;
             var leftFirstFloor = left.Combats.Min(combat => combat.Floor);
@@ -596,6 +599,7 @@ namespace STS2RitsuMetrics.Core
             {
                 StartedAtUtc = left.StartedAtUtc < right.StartedAtUtc ? left.StartedAtUtc : right.StartedAtUtc,
                 Combats = combats,
+                Identity = RunModeResolver.MergeIdentities(right.Identity, left.Identity),
             };
         }
 
@@ -614,11 +618,26 @@ namespace STS2RitsuMetrics.Core
             return run.Combats.Select(combat => combat.StartedAtUtc).DefaultIfEmpty(run.StartedAtUtc).Min();
         }
 
-        private static HistoryTrimResult TrimToCombatLimit(List<RunSnapshot> runs, int combatLimit)
+        internal static HistoryTrimResult TrimToCombatLimit(
+            List<RunSnapshot> runs,
+            int combatLimit,
+            string? protectedRunId = null)
         {
             var limit = Math.Clamp(combatLimit, 10, 500);
             var originalRunCount = runs.Count;
-            runs.Sort((left, right) => left.StartedAtUtc.CompareTo(right.StartedAtUtc));
+            runs.Sort((left, right) =>
+            {
+                var leftProtected = protectedRunId != null &&
+                                    string.Equals(left.RunId, protectedRunId, StringComparison.Ordinal);
+                var rightProtected = protectedRunId != null &&
+                                     string.Equals(right.RunId, protectedRunId, StringComparison.Ordinal);
+                if (leftProtected != rightProtected)
+                    return leftProtected ? 1 : -1;
+                var activityComparison = LastActivity(left).CompareTo(LastActivity(right));
+                return activityComparison != 0
+                    ? activityComparison
+                    : left.StartedAtUtc.CompareTo(right.StartedAtUtc);
+            });
             var total = runs.Sum(run => run.Combats.Count);
             var originalCombatCount = total;
             while (total > limit && runs.Count > 0)
@@ -636,7 +655,18 @@ namespace STS2RitsuMetrics.Core
                 total -= removeCount;
             }
 
+            runs.Sort((left, right) => left.StartedAtUtc.CompareTo(right.StartedAtUtc));
             return new(originalRunCount - runs.Count, originalCombatCount - total, limit);
+        }
+
+        private static DateTimeOffset LastActivity(RunSnapshot run)
+        {
+            var latestCombat = run.Combats
+                .Select(combat => combat.EndedAtUtc ?? combat.StartedAtUtc)
+                .DefaultIfEmpty(run.StartedAtUtc)
+                .Max();
+            var latest = run.EndedAtUtc is { } ended && ended > latestCombat ? ended : latestCombat;
+            return latest > run.StartedAtUtc ? latest : run.StartedAtUtc;
         }
 
         private static void LogHistoryReadFailure(Exception exception)
@@ -651,6 +681,6 @@ namespace STS2RitsuMetrics.Core
             return id.Length <= 20 ? id : $"{id[..10]}...{id[^7..]}";
         }
 
-        private readonly record struct HistoryTrimResult(int RemovedRuns, int RemovedCombats, int CombatLimit);
+        internal readonly record struct HistoryTrimResult(int RemovedRuns, int RemovedCombats, int CombatLimit);
     }
 }

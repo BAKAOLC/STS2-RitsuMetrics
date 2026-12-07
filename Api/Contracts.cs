@@ -154,7 +154,15 @@ namespace STS2RitsuMetrics.Api
         int AscensionLevel,
         long? DailyTimeUnixSeconds,
         IReadOnlyList<RunPlayerIdentity> Players,
-        IReadOnlyList<string> ModifierIds);
+        IReadOnlyList<string> ModifierIds)
+    {
+        public string? GameModeName { get; init; }
+        public bool? IsCustomGame { get; init; }
+        public string? GameVersion { get; init; }
+        public string? GameBranch { get; init; }
+        public string? GameCommit { get; init; }
+        public string? ModVersion { get; init; }
+    }
 
     public sealed record RunSnapshot(
         string RunId,

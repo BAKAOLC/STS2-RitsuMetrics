@@ -21,6 +21,7 @@ namespace STS2RitsuMetrics.Data
         };
 
         private static readonly Dictionary<string, PendingWrite> PendingWrites = new(StringComparer.Ordinal);
+        private static readonly ManualResetEventSlim IdleEvent = new(true);
         private static bool _workerRunning;
 
         internal static void Enqueue(HistoryArchive archive, int profileId, string operation)
@@ -35,6 +36,7 @@ namespace STS2RitsuMetrics.Data
             lock (Gate)
             {
                 PendingWrites[path] = new(path, absolutePath, dataDirectory, profileId, archive, operation);
+                IdleEvent.Reset();
                 if (_workerRunning)
                     return;
                 _workerRunning = true;
@@ -57,6 +59,11 @@ namespace STS2RitsuMetrics.Data
             worker.Start();
         }
 
+        internal static bool Flush(TimeSpan timeout)
+        {
+            return IdleEvent.Wait(timeout);
+        }
+
         private static void ProcessWrites()
         {
             while (true)
@@ -67,6 +74,7 @@ namespace STS2RitsuMetrics.Data
                     if (PendingWrites.Count == 0)
                     {
                         _workerRunning = false;
+                        IdleEvent.Set();
                         return;
                     }
 
@@ -109,11 +117,17 @@ namespace STS2RitsuMetrics.Data
                         data.Runs = archive.Runs;
                     });
                     var previousStorage = HistoryArchiveJsonConverter.GetLastWriteMetrics();
-                    var saved = entry.SaveTo(pending.Path);
+                    bool saved;
+                    using (HistoryArchiveJsonConverter.BeginWriteScope(pending.DataDirectory))
+                    {
+                        saved = entry.SaveTo(pending.Path);
+                    }
+
                     if (!saved)
                     {
                         Main.Logger.Error(
-                            $"Asynchronous history write failed for operation '{pending.Operation}'.");
+                            $"Asynchronous history write failed for profile {pending.ProfileId} " +
+                            $"during operation '{pending.Operation}' (path='{pending.Path}').");
                         continue;
                     }
 
@@ -130,7 +144,8 @@ namespace STS2RitsuMetrics.Data
                 catch (Exception exception)
                 {
                     Main.Logger.Error(
-                        $"Asynchronous history persistence failed for operation '{pending.Operation}': {exception}");
+                        $"Asynchronous history persistence failed for profile {pending.ProfileId} " +
+                        $"during operation '{pending.Operation}': {exception}");
                 }
             }
         }
@@ -156,9 +171,10 @@ namespace STS2RitsuMetrics.Data
                 ? 0d
                 : 1d - (double)storage.StoredBytes / storage.UncompressedBytes;
             Main.Logger.Debug(
-                $"History persisted asynchronously ({pending.Operation}): runs={archive.Runs.Count}, " +
-                $"combats={combats}, observations={observations}, timeline={timelineEvents}, " +
-                $"combat_json_bytes={storage.UncompressedBytes}, combat_file_bytes={storage.StoredBytes}, " +
+                $"History persisted asynchronously (profile={pending.ProfileId}, {pending.Operation}): " +
+                $"runs={archive.Runs.Count}, combats={combats}, observations={observations}, " +
+                $"timeline={timelineEvents}, combat_json_bytes={storage.UncompressedBytes}, " +
+                $"combat_file_bytes={storage.StoredBytes}, " +
                 $"reduction={reduction.ToString("P1", CultureInfo.InvariantCulture)}.");
         }
 

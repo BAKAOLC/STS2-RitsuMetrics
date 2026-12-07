@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Godot;
+using MegaCrit.Sts2.Core.Saves;
 using STS2RitsuLib;
 using STS2RitsuLib.Data;
 using STS2RitsuLib.Utils.Persistence;
@@ -43,6 +44,7 @@ namespace STS2RitsuMetrics.Data
         {
             get
             {
+                EnsureCurrentProfileSynchronized();
                 var history = Store.Get<HistoryArchive>(ModConstants.HistoryKey);
                 history.SetLoadCompletionCallback(QueueHistoryLoadCompletion);
                 if (!history.RequiresStorageRewrite)
@@ -62,6 +64,7 @@ namespace STS2RitsuMetrics.Data
         internal static void Initialize()
         {
             _mainThreadContext = SynchronizationContext.Current;
+            HistoryArchiveJsonConverter.LogWarning = static message => Main.Logger.Warn(message);
             using (RitsuLibFramework.BeginModDataRegistration(ModConstants.ModId))
             {
                 Store.Register(
@@ -80,7 +83,61 @@ namespace STS2RitsuMetrics.Data
             }
 
             RitsuLibFramework.SubscribeLifecycle<ProfileDataReadyEvent>(OnProfileDataReady);
+            ProfileManager.Instance.ProfileChanged += OnProfileChanged;
+            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
             MigrateSettings();
+        }
+
+        internal static int ResolveCurrentProfileId()
+        {
+            try
+            {
+                if (SaveManager.Instance.IsProfileInitialized)
+                {
+                    var gameProfileId = SaveManager.Instance.CurrentProfileId;
+                    if (gameProfileId > 0)
+                        return gameProfileId;
+                }
+            }
+            catch
+            {
+                // Fall back to ProfileManager when SaveManager is unavailable (e.g. unit tests).
+            }
+
+            var profileId = ProfileManager.Instance.CurrentProfileId;
+            return profileId > 0 ? profileId : 1;
+        }
+
+        internal static void EnsureCurrentProfileSynchronized()
+        {
+            try
+            {
+                if (!SaveManager.Instance.IsProfileInitialized)
+                    return;
+                var gameProfileId = SaveManager.Instance.CurrentProfileId;
+                if (gameProfileId > 0 && ProfileManager.Instance.CurrentProfileId != gameProfileId)
+                {
+                    Main.Logger.Warn(
+                        $"Synchronizing analytics profile from {ProfileManager.Instance.CurrentProfileId} " +
+                        $"to active game profile {gameProfileId}.");
+                    HistoryPersistenceQueue.Flush(TimeSpan.FromSeconds(2));
+                    ProfileManager.Instance.RefreshCurrentProfile();
+                }
+            }
+            catch
+            {
+                // Ignore when SaveManager is unavailable outside a live game process.
+            }
+        }
+
+        private static void OnProfileChanged(int oldProfileId, int newProfileId)
+        {
+            HistoryPersistenceQueue.Flush(TimeSpan.FromSeconds(3));
+        }
+
+        private static void OnProcessExit(object? sender, EventArgs args)
+        {
+            HistoryPersistenceQueue.Flush(TimeSpan.FromSeconds(3));
         }
 
         internal static void ModifySettings(Action<ModSettings> modifier, bool save = true)
@@ -94,6 +151,7 @@ namespace STS2RitsuMetrics.Data
         internal static void ModifyHistory(Action<HistoryArchive> modifier, bool save = true,
             string operation = "update")
         {
+            EnsureCurrentProfileSynchronized();
             Store.Modify<HistoryArchive>(ModConstants.HistoryKey, archive => archive.ApplyMutation(modifier));
             if (!save)
                 return;
@@ -105,6 +163,7 @@ namespace STS2RitsuMetrics.Data
 
         internal static void ClearHistory()
         {
+            EnsureCurrentProfileSynchronized();
             var history = History;
             Store.Modify<HistoryArchive>(ModConstants.HistoryKey, archive => archive.ClearForMutation());
             history.RequiresStorageRewrite = false;
@@ -127,14 +186,7 @@ namespace STS2RitsuMetrics.Data
 
         private static void QueueHistoryLoadCompletion()
         {
-            var context = _mainThreadContext;
-            if (context == null)
-            {
-                Main.Logger.Error("Analytics history completed without a main-thread synchronization context.");
-                return;
-            }
-
-            context.Post(static _ => PumpHistoryLoad(), null);
+            PostToMainThread(PumpHistoryLoad, "history load completion");
         }
 
         private static void QueueProfileHistoryReady(int profileId, bool removeLegacyCloudHistory)
@@ -142,19 +194,32 @@ namespace STS2RitsuMetrics.Data
             Interlocked.Increment(ref _historyGeneration);
             _publishedHistoryArchive = null;
             Interlocked.Exchange(ref _publishedHistoryLoadRevision, -1);
-            var context = _mainThreadContext;
-            if (context == null)
-            {
-                Main.Logger.Error("Profile history changed without a main-thread synchronization context.");
-                return;
-            }
-
-            context.Post(_ =>
+            PostToMainThread(() =>
             {
                 if (removeLegacyCloudHistory)
                     DeleteLegacyCloudHistory(profileId);
                 PumpHistoryLoad();
-            }, null);
+            }, "profile history ready");
+        }
+
+        private static void PostToMainThread(Action action, string contextName)
+        {
+            var context = _mainThreadContext;
+            if (context != null)
+            {
+                context.Post(static state => ((Action)state!).Invoke(), action);
+                return;
+            }
+
+            try
+            {
+                Callable.From(action).CallDeferred();
+            }
+            catch (Exception exception)
+            {
+                Main.Logger.Error(
+                    $"Analytics {contextName} could not dispatch to the main thread: {exception.Message}");
+            }
         }
 
         internal static void OnHistoryWriteCompleted(
@@ -191,19 +256,20 @@ namespace STS2RitsuMetrics.Data
 
         private static void QueueHistoryWrite(HistoryArchive history, string operation)
         {
-            var profileId = ProfileManager.Instance.CurrentProfileId;
-            HistoryPersistenceQueue.Enqueue(history, profileId < 0 ? 1 : profileId, operation);
+            var profileId = ResolveCurrentProfileId();
+            HistoryPersistenceQueue.Enqueue(history, profileId, operation);
         }
 
         internal static void QueueHistoryCacheWrite(HistoryArchive history, string operation)
         {
-            _mainThreadContext?.Post(_ =>
+            PostToMainThread(() =>
             {
+                EnsureCurrentProfileSynchronized();
                 if (!ReferenceEquals(history, Store.Get<HistoryArchive>(ModConstants.HistoryKey)))
                     return;
                 history.RequiresStorageRewrite = false;
                 QueueHistoryWrite(history, operation);
-            }, null);
+            }, "history cache write");
         }
 
         private static void OnProfileDataReady(ProfileDataReadyEvent evt)
@@ -223,18 +289,19 @@ namespace STS2RitsuMetrics.Data
 
             var history = Store.Get<HistoryArchive>(ModConstants.HistoryKey);
             QueueProfileHistoryReady(evt.ProfileId, false);
-            history.AttachPendingLoad(Task.Run(() => LoadBestLegacyHistory(candidates)));
+            var profileId = evt.ProfileId;
+            history.AttachPendingLoad(Task.Run(() => LoadBestLegacyHistory(profileId, candidates)));
             history.RequiresStorageRewrite = true;
             lock (LegacyMigrationGate)
             {
-                PendingLegacyCleanupProfiles.Add(evt.ProfileId);
+                PendingLegacyCleanupProfiles.Add(profileId);
             }
 
             Main.Logger.Info(
-                $"Migrating analytics history to '{ModConstants.HistoryFileName}' for profile {evt.ProfileId}.");
+                $"Migrating analytics history to '{ModConstants.HistoryFileName}' for profile {profileId}.");
         }
 
-        private static HistoryArchive LoadBestLegacyHistory(IReadOnlyList<string> candidates)
+        private static HistoryArchive LoadBestLegacyHistory(int profileId, IReadOnlyList<string> candidates)
         {
             foreach (var path in candidates)
                 try
@@ -267,7 +334,15 @@ namespace STS2RitsuMetrics.Data
                                      exception.Message);
                 }
 
-            throw new JsonException("Neither the legacy analytics history main file nor its backup is valid.");
+            lock (LegacyMigrationGate)
+            {
+                PendingLegacyCleanupProfiles.Remove(profileId);
+            }
+
+            Main.Logger.Warn(
+                $"Neither the legacy analytics history main file nor its backup is valid for profile {profileId}; " +
+                "starting with an empty analytics archive and leaving legacy files untouched.");
+            return new();
         }
 
         private static int CountRuns(JsonElement root)

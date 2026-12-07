@@ -227,9 +227,9 @@ namespace STS2RitsuMetrics.Data.Models
             CompletePendingLoadIfReady();
             lock (_gate)
             {
-                var before = _runs.ToDictionary(run => run.RunId, StringComparer.Ordinal);
+                var before = IndexRunsById(_runs);
                 modifier(this);
-                var after = _runs.ToDictionary(run => run.RunId, StringComparer.Ordinal);
+                var after = IndexRunsById(_runs);
                 foreach (var runId in before.Keys.Union(after.Keys))
                     if (!before.TryGetValue(runId, out var previous)
                         || !after.TryGetValue(runId, out var current)
@@ -350,7 +350,7 @@ namespace STS2RitsuMetrics.Data.Models
                 if (!ReferenceEquals(_pendingLoad, pending))
                     return;
 
-                var currentRuns = _runs.ToDictionary(run => run.RunId, StringComparer.Ordinal);
+                var currentRuns = IndexRunsById(_runs);
                 var mergedRuns = _discardPendingRuns
                     ? []
                     : loaded._runs.Where(run => !_mutatedRunIds.Contains(run.RunId)).ToList();
@@ -370,6 +370,14 @@ namespace STS2RitsuMetrics.Data.Models
                 _mutatedRunIds.Clear();
                 Interlocked.Increment(ref _loadRevision);
             }
+        }
+
+        private static Dictionary<string, RunSnapshot> IndexRunsById(List<RunSnapshot> runs)
+        {
+            var indexed = new Dictionary<string, RunSnapshot>(runs.Count, StringComparer.Ordinal);
+            foreach (var run in runs)
+                indexed[run.RunId] = run;
+            return indexed;
         }
     }
 }

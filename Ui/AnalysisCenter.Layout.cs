@@ -335,14 +335,21 @@ namespace STS2RitsuMetrics.Ui
 
         private static Button HistoryRunButton(RunSnapshot run, bool expanded, bool selected, bool active)
         {
+            var mode = RunMode(run);
+            var version = RunVersion(run);
+            var tooltip = ModLocalization.Format("analysis.runTooltip",
+                "{0:g} · {1} · {2} combats", run.StartedAtUtc.ToLocalTime(), RunPlayers(run),
+                run.Combats.Count);
+            if (!string.IsNullOrWhiteSpace(mode))
+                tooltip += $" · {mode}";
+            if (!string.IsNullOrWhiteSpace(version))
+                tooltip += $" · {version}";
             var button = new Button
             {
                 CustomMinimumSize = new(0, 50),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 FocusMode = FocusModeEnum.None,
-                TooltipText = ModLocalization.Format("analysis.runTooltip",
-                    "{0:g} · {1} · {2} combats", run.StartedAtUtc.ToLocalTime(), RunPlayers(run),
-                    run.Combats.Count),
+                TooltipText = tooltip,
             };
             DashboardControlTheme.ApplyButton(button,
                 selected ? DashboardButtonKind.Primary : DashboardButtonKind.Subtle, true);
@@ -381,7 +388,8 @@ namespace STS2RitsuMetrics.Ui
             if (players.Length == 0)
                 title.AddChild(HistoryPlayerLabel(
                     ModLocalization.Get("analysis.unknownPlayers", "Unknown party"),
-                    "AEBBD1FF"));
+                    "AEBBD1FF",
+                    true));
             else
                 for (var index = 0; index < players.Length; index++)
                 {
@@ -396,12 +404,31 @@ namespace STS2RitsuMetrics.Ui
                         true));
                 }
 
+            if (!string.IsNullOrWhiteSpace(version))
+            {
+                var versionLabel = new Label
+                {
+                    Text = version,
+                    SizeFlagsHorizontal = SizeFlags.ShrinkEnd,
+                    SizeFlagsVertical = SizeFlags.ShrinkCenter,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    MouseFilter = MouseFilterEnum.Ignore,
+                };
+                versionLabel.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
+                versionLabel.AddThemeColorOverride("font_color", new("8FA4BCFF"));
+                title.AddChild(versionLabel);
+            }
+
             identity.AddChild(title);
             var highestFloor = run.Combats.Count == 0 ? 0 : run.Combats.Max(combat => combat.Floor);
+            var summaryText = string.IsNullOrWhiteSpace(mode)
+                ? ModLocalization.Format("analysis.runSummaryNoMode", "{0} · {1} combats · floor {2}",
+                    RunStatus(run, active), run.Combats.Count, highestFloor)
+                : ModLocalization.Format("analysis.runSummary", "{0} · {1} · {2} combats · floor {3}",
+                    RunStatus(run, active), mode, run.Combats.Count, highestFloor);
             var summary = new Label
             {
-                Text = ModLocalization.Format("analysis.runSummary", "{0} · {1} · {2} combats · floor {3}",
-                    RunStatus(run, active), RunMode(run), run.Combats.Count, highestFloor),
+                Text = summaryText,
                 ClipText = true,
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
                 MouseFilter = MouseFilterEnum.Ignore,

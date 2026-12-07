@@ -81,7 +81,7 @@ namespace STS2RitsuMetrics.Core
                     ? target.StartedAtUtc
                     : source.StartedAtUtc,
                 Combats = combats,
-                Identity = target.Identity ?? source.Identity,
+                Identity = RunModeResolver.MergeIdentities(target.Identity, source.Identity),
             };
             return new(merged, RunMergeFailure.None, added, overlapping);
         }
@@ -100,8 +100,9 @@ namespace STS2RitsuMetrics.Core
                 return RunMergeFailure.IdentityMismatch;
             if (!string.Equals(targetIdentity.Seed, sourceIdentity.Seed, StringComparison.Ordinal))
                 return RunMergeFailure.SeedMismatch;
+            if (!RunModeResolver.AreCompatibleIdentities(targetIdentity, sourceIdentity))
+                return RunMergeFailure.ModeMismatch;
             if (targetIdentity.StartedAtUnixSeconds != sourceIdentity.StartedAtUnixSeconds ||
-                targetIdentity.GameMode != sourceIdentity.GameMode ||
                 targetIdentity.AscensionLevel != sourceIdentity.AscensionLevel ||
                 targetIdentity.DailyTimeUnixSeconds != sourceIdentity.DailyTimeUnixSeconds ||
                 !targetIdentity.Players.SequenceEqual(sourceIdentity.Players) ||

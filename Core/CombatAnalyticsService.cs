@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Combat.History;
 using MegaCrit.Sts2.Core.Combat.History.Entries;
 using MegaCrit.Sts2.Core.Commands.Builders;
+using MegaCrit.Sts2.Core.Debug;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Powers;
@@ -31,6 +32,7 @@ namespace STS2RitsuMetrics.Core
         CollectorRegistry collectors) : IDisposable
     {
         private static readonly Func<RunManager, long> RunStartTimeGetter = CompileRunStartTimeGetter();
+        private static readonly Func<IRunState, bool?> RunIsCustomGameGetter = CompileRunIsCustomGameGetter();
 
         private readonly Dictionary<AttackCommand, ExplicitScope> _attackScopes =
             new(ReferenceEqualityComparer.Instance);
@@ -144,6 +146,8 @@ namespace STS2RitsuMetrics.Core
             _liveRun = null;
             _activeCombat = null;
             _pendingRestoredCombat = null;
+            _pendingRunStarted = null;
+            _pendingRunLoaded = null;
             repository.SetLiveRun(null);
             var clearedRetainedCombat = repository.ClearRetainedCombat();
             ResetCombatState();
@@ -245,7 +249,11 @@ namespace STS2RitsuMetrics.Core
             repository.SetLiveRun(session);
             collectors.NotifyChanged();
             Main.Logger.Info(
-                $"Started analytics run '{LogId(session.RunId)}' (multiplayer={isMultiplayer}, daily={isDaily}).");
+                $"Started analytics run '{LogId(session.RunId)}' " +
+                $"(profile={ModData.ResolveCurrentProfileId()}, " +
+                $"mode={identity.Metadata.GameModeName ?? identity.Metadata.GameMode.ToString(CultureInfo.InvariantCulture)}, " +
+                $"custom={identity.Metadata.IsCustomGame == true}, multiplayer={isMultiplayer}, daily={isDaily}, " +
+                $"game_version={identity.Metadata.GameVersion ?? "unknown"}, mod_version={identity.Metadata.ModVersion ?? "unknown"}).");
         }
 
         private void ResumeRun(RunState runState, bool isMultiplayer, bool isDaily, DateTimeOffset occurredAtUtc)
@@ -261,7 +269,7 @@ namespace STS2RitsuMetrics.Core
                 identity = AllocateNewMultiplayerIdentity(identity, occurredAtUtc);
             var session = saved == null
                 ? CreateRunSession(identity, isMultiplayer, isDaily)
-                : MutableRunSession.Restore(saved, identity.Metadata);
+                : MutableRunSession.Restore(saved, RunModeResolver.MergeIdentities(identity.Metadata, saved.Identity));
             if (saved != null)
                 RestoreRunSequenceCounters(saved);
             session.Resume();
@@ -274,7 +282,7 @@ namespace STS2RitsuMetrics.Core
             repository.SetLiveRun(session);
             collectors.NotifyChanged();
             Main.Logger.Info(
-                $"Resumed analytics run '{LogId(session.RunId)}' from " +
+                $"Resumed analytics run '{LogId(session.RunId)}' (profile={ModData.ResolveCurrentProfileId()}) from " +
                 $"{(saved == null ? "live game state" : $"saved history with {saved.Combats.Count} combat(s)")}" +
                 $"{(saved != null && saved.RunId != identity.RunId ? " via compatible multiplayer identity" : string.Empty)}.");
         }
@@ -310,7 +318,8 @@ namespace STS2RitsuMetrics.Core
             MetricsRepository.SaveRunSnapshot(snapshot);
             collectors.NotifyChanged();
             Main.Logger.Info(
-                $"Completed analytics run '{LogId(snapshot.RunId)}' with {snapshot.Combats.Count} combat(s) " +
+                $"Completed analytics run '{LogId(snapshot.RunId)}' (profile={ModData.ResolveCurrentProfileId()}) " +
+                $"with {snapshot.Combats.Count} combat(s) " +
                 $"(victory={snapshot.IsVictory?.ToString() ?? "unknown"}, " +
                 $"abandoned={snapshot.IsAbandoned?.ToString() ?? "unknown"}).");
         }
@@ -322,7 +331,12 @@ namespace STS2RitsuMetrics.Core
             var run = _liveRun ?? repository.LiveRun;
             if (run == null)
             {
-                StartNewRun(evt.RunState, evt.RunState.Players.Count > 1, false, evt.OccurredAtUtc);
+                var isDaily = Safe(() => RunManager.Instance.DailyTime.HasValue, false) ||
+                              string.Equals(
+                                  RunModeResolver.ResolveRuntimeGameModeName((int)evt.RunState.GameMode),
+                                  "Daily",
+                                  StringComparison.OrdinalIgnoreCase);
+                StartNewRun(evt.RunState, evt.RunState.Players.Count > 1, isDaily, evt.OccurredAtUtc);
                 run = _liveRun;
             }
 
@@ -2045,6 +2059,14 @@ namespace STS2RitsuMetrics.Core
                 .Select(modifier => Safe(() => modifier.Id.Entry, string.Empty))
                 .OrderBy(id => id, StringComparer.Ordinal)
                 .ToArray();
+            var gameModeValue = (int)runState.GameMode;
+            var gameModeName = RunModeResolver.ResolveRuntimeGameModeName(gameModeValue);
+            var isCustomGame = Safe(() => RunIsCustomGameGetter(runState), null) ??
+                               string.Equals(gameModeName, "Custom", StringComparison.OrdinalIgnoreCase);
+            var releaseInfo = Safe(() => ReleaseInfoManager.Instance.ReleaseInfo, null);
+            var gameVersion = NormalizeOptionalText(releaseInfo?.Version);
+            var gameBranch = NormalizeOptionalText(releaseInfo?.Branch);
+            var gameCommit = NormalizeOptionalText(releaseInfo?.Commit);
             var canonical = new StringBuilder(256);
             AppendIdentityPart(canonical, isMultiplayer
                 ? "ritsumetrics-multiplayer-run-v2"
@@ -2052,7 +2074,7 @@ namespace STS2RitsuMetrics.Core
             if (!isMultiplayer)
                 AppendIdentityPart(canonical, startTime.ToString(CultureInfo.InvariantCulture));
             AppendIdentityPart(canonical, seed);
-            AppendIdentityPart(canonical, ((int)runState.GameMode).ToString(CultureInfo.InvariantCulture));
+            AppendIdentityPart(canonical, gameModeValue.ToString(CultureInfo.InvariantCulture));
             AppendIdentityPart(canonical, runState.AscensionLevel.ToString(CultureInfo.InvariantCulture));
             AppendIdentityPart(canonical, isMultiplayer ? "1" : "0");
             AppendIdentityPart(canonical, isDaily ? "1" : "0");
@@ -2076,6 +2098,8 @@ namespace STS2RitsuMetrics.Core
                 $"Resolved analytics run identity '{LogId(runId)}': identity_version=" +
                 $"{(isMultiplayer ? "multiplayer-v2" : "v1")}, start_time_source={startTimeSource}, " +
                 $"start_time_in_hash={!isMultiplayer}, " +
+                $"mode={gameModeName ?? gameModeValue.ToString(CultureInfo.InvariantCulture)}, custom={isCustomGame}, " +
+                $"game_version={gameVersion ?? "unknown"}, mod_version={ModConstants.Version}, " +
                 $"players={players.Length}, modifiers={modifierIds.Length}, " +
                 $"seed_present={!string.IsNullOrEmpty(seed)}.");
             return new(
@@ -2084,11 +2108,19 @@ namespace STS2RitsuMetrics.Core
                 new(
                     startTime > 0L ? startTime : null,
                     seed,
-                    (int)runState.GameMode,
+                    gameModeValue,
                     runState.AscensionLevel,
                     dailyTime,
                     players,
-                    modifierIds));
+                    modifierIds)
+                {
+                    GameModeName = gameModeName,
+                    IsCustomGame = isCustomGame,
+                    GameVersion = gameVersion,
+                    GameBranch = gameBranch,
+                    GameCommit = gameCommit,
+                    ModVersion = ModConstants.Version,
+                });
         }
 
         private static RunIdentity AllocateNewMultiplayerIdentity(
@@ -2131,6 +2163,9 @@ namespace STS2RitsuMetrics.Core
             return Materialize(runs.Where(run => run.RunId.StartsWith("sts2-v1-", StringComparison.Ordinal) &&
                                                  run.IsMultiplayer && run.IsDaily == isDaily &&
                                                  run.EndedAtUtc == null &&
+                                                 (run.Identity == null ||
+                                                  RunModeResolver.AreCompatibleIdentities(run.Identity,
+                                                      identity.Metadata)) &&
                                                  HasCompatiblePlayers(run, currentPlayers))
                 .OrderByDescending(run => LastRecordedFloor(run) <= runState.TotalFloor)
                 .ThenByDescending(run => Math.Min(LastRecordedFloor(run), runState.TotalFloor))
@@ -2182,6 +2217,29 @@ namespace STS2RitsuMetrics.Core
             builder.Append(':');
             builder.Append(value);
             builder.Append(';');
+        }
+
+        private static string? NormalizeOptionalText(string? value)
+        {
+            return RunModeResolver.NormalizeKnownValue(value);
+        }
+
+        private static Func<IRunState, bool?> CompileRunIsCustomGameGetter()
+        {
+            var property = typeof(IRunState).GetProperty("IsCustomGame",
+                BindingFlags.Instance | BindingFlags.Public);
+            if (property == null || property.PropertyType != typeof(bool))
+                return static _ => null;
+            try
+            {
+                var state = Expression.Parameter(typeof(IRunState), "state");
+                var value = Expression.Convert(Expression.Property(state, property), typeof(bool?));
+                return Expression.Lambda<Func<IRunState, bool?>>(value, state).Compile();
+            }
+            catch
+            {
+                return state => property.GetValue(state) is bool value ? value : null;
+            }
         }
 
         private static Func<RunManager, long> CompileRunStartTimeGetter()

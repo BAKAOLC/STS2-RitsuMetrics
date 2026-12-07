@@ -30,6 +30,7 @@ namespace STS2RitsuMetrics.Data.Models
         private static readonly Dictionary<CombatStorageKey, StoredCombat> CompletedCombatCache = [];
         private static readonly Lock CacheGate = new();
         private static readonly ConditionalWeakTable<CombatSnapshot, StoredCombat> CombatReferenceCache = new();
+        private static readonly AsyncLocal<string?> ActiveWriteDirectory = new();
 
         private static readonly ConditionalWeakTable<JsonSerializerOptions, JsonSerializerOptions> CompactOptions =
             new();
@@ -37,6 +38,8 @@ namespace STS2RitsuMetrics.Data.Models
         private static readonly Lock MetricsGate = new();
         private static HistoryStorageWriteMetrics _lastWriteMetrics;
         private static long _writeSequence;
+
+        internal static Action<string>? LogWarning { get; set; }
 
         private static ReadOnlySpan<byte> CombatFileMagic => "RTMX"u8;
 
@@ -65,6 +68,7 @@ namespace STS2RitsuMetrics.Data.Models
                 throw new JsonException("Analytics history is still loading and cannot be serialized yet.");
 
             var writeSequence = Interlocked.Increment(ref _writeSequence);
+            var activeDirectory = ActiveWriteDirectory.Value;
             var storedRuns = new List<FileRun>(value.Runs.Count);
             long uncompressedBytes = 0;
             long storedBytes = 0;
@@ -74,7 +78,7 @@ namespace STS2RitsuMetrics.Data.Models
                 var storedCombats = new List<CombatFileReference>(run.Combats.Count);
                 foreach (var combat in run.Combats)
                 {
-                    if (!TryGetPreparedCombat(run.RunId, combat, out var storedCombat))
+                    if (!TryGetPreparedCombat(activeDirectory, run.RunId, combat, out var storedCombat))
                         throw new JsonException(
                             $"Combat '{combat.CombatId}' was not prepared by the asynchronous history writer.");
 
@@ -141,23 +145,37 @@ namespace STS2RitsuMetrics.Data.Models
                    ?? throw new InvalidOperationException("Could not resolve the analytics history data directory.");
         }
 
+        internal static IDisposable BeginWriteScope(string dataDirectory)
+        {
+            var previous = ActiveWriteDirectory.Value;
+            ActiveWriteDirectory.Value = NormalizeDirectory(dataDirectory);
+            return new WriteScope(previous);
+        }
+
         internal static void PrepareForWrite(HistoryArchive archive, JsonSerializerOptions options,
             string dataDirectory)
         {
-            Directory.CreateDirectory(dataDirectory);
+            var normalizedDirectory = NormalizeDirectory(dataDirectory);
+            Directory.CreateDirectory(normalizedDirectory);
             var compactOptions = GetCompactOptions(options);
             foreach (var run in archive.Runs)
             foreach (var combat in run.Combats)
             {
-                var stored = GetOrCreateStoredCombat(run.RunId, combat, compactOptions);
                 var fileName = GetCombatFileName(run.RunId, combat.CombatId);
-                var filePath = Path.Combine(dataDirectory, fileName);
-                if (stored.PersistedFileName == fileName && File.Exists(filePath))
+                var filePath = Path.Combine(normalizedDirectory, fileName);
+                var stored = GetOrCreateStoredCombat(normalizedDirectory, run.RunId, combat, compactOptions, fileName,
+                    filePath);
+                if (stored.PersistedFileName == fileName &&
+                    string.Equals(stored.PersistedDirectory, normalizedDirectory, StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(filePath))
+                {
+                    CachePreparedCombat(normalizedDirectory, run.RunId, combat, stored);
                     continue;
+                }
 
                 WriteCombatFile(filePath, stored);
-                stored = stored with { PersistedFileName = fileName };
-                CachePreparedCombat(run.RunId, combat, stored);
+                stored = stored with { PersistedFileName = fileName, PersistedDirectory = normalizedDirectory };
+                CachePreparedCombat(normalizedDirectory, run.RunId, combat, stored);
             }
         }
 
@@ -241,8 +259,8 @@ namespace STS2RitsuMetrics.Data.Models
             if (index.Runs.Sum(run => run.Combats.Count) == 0)
                 return CreateFileArchive(index, options, null);
 
-            var profileId = ProfileManager.Instance.CurrentProfileId;
-            var archive = CreateFileArchive(index, options, GetDataDirectory(profileId < 0 ? 1 : profileId));
+            var profileId = ModData.ResolveCurrentProfileId();
+            var archive = CreateFileArchive(index, options, GetDataDirectory(profileId));
             var combatCount = index.Runs.Sum(run => run.Combats.Count);
             var storedBytes = index.Runs.Sum(run => run.Combats.Sum(combat => (long)combat.StoredLength));
             var uncompressedBytes =
@@ -259,16 +277,17 @@ namespace STS2RitsuMetrics.Data.Models
             JsonSerializerOptions options,
             string? dataDirectory)
         {
+            var normalizedDirectory = dataDirectory == null ? null : NormalizeDirectory(dataDirectory);
             var loader = new FileCombatLoader(options);
             var archive = new HistoryArchive
             {
                 DataVersion = index.DataVersion,
-                Runs = CreateIndexStubs(index, loader),
+                Runs = CreateIndexStubs(index, loader, normalizedDirectory),
             };
             if (index.Runs.Sum(run => run.Combats.Count) == 0)
                 return archive;
 
-            loader.SetDataDirectory(dataDirectory
+            loader.SetDataDirectory(normalizedDirectory
                                     ?? throw new JsonException("Analytics history data directory is unavailable."));
             archive.AttachCombatLoader(loader.Load, loader.LoadSummary, loader.ReplaceStub);
             return archive;
@@ -279,11 +298,11 @@ namespace STS2RitsuMetrics.Data.Models
             recovered = null!;
             try
             {
-                var profileId = ProfileManager.Instance.CurrentProfileId;
+                var profileId = ModData.ResolveCurrentProfileId();
                 var historyPath = ProfileManager.GetFilePath(
                     ModConstants.HistoryFileName,
                     SaveScope.Profile,
-                    profileId < 0 ? 1 : profileId,
+                    profileId,
                     ModConstants.ModId);
                 var backupPath = ProjectSettings.GlobalizePath(historyPath) + ".backup";
                 if (!File.Exists(backupPath))
@@ -322,7 +341,10 @@ namespace STS2RitsuMetrics.Data.Models
             return false;
         }
 
-        private static List<RunSnapshot> CreateIndexStubs(FileArchiveIndex index, FileCombatLoader loader)
+        private static List<RunSnapshot> CreateIndexStubs(
+            FileArchiveIndex index,
+            FileCombatLoader loader,
+            string? dataDirectory)
         {
             var runs = new List<RunSnapshot>(index.Runs.Count);
             foreach (var storedRun in index.Runs)
@@ -347,14 +369,15 @@ namespace STS2RitsuMetrics.Data.Models
                             : [],
                         [],
                         []);
-                    CachePreparedCombat(storedRun.RunId, combat,
+                    CachePreparedCombat(dataDirectory, storedRun.RunId, combat,
                         new(
                             reference.CombatId,
                             reference.Encoding,
                             reference.UncompressedLength,
                             null,
                             reference.StoredLength,
-                            reference.FileName));
+                            reference.FileName,
+                            dataDirectory));
                     loader.Add(storedRun.RunId, combat, reference);
                     combats.Add(combat);
                 }
@@ -390,13 +413,14 @@ namespace STS2RitsuMetrics.Data.Models
                         oldStoredCombat.UncompressedLength,
                         oldStoredCombat.Payload,
                         checked(oldStoredCombat.Payload.Length + CombatFileHeaderSize),
+                        null,
                         null);
                     var payload = Decode(storedCombat);
                     var combat = JsonSerializer.Deserialize<CombatSnapshot>(payload, GetCompactOptions(options))
                                  ?? throw new JsonException("History combat payload is empty.");
                     if (!string.Equals(combat.CombatId, storedCombat.CombatId, StringComparison.Ordinal))
                         throw new JsonException("History combat payload identity does not match its envelope.");
-                    CachePreparedCombat(storedRun.RunId, combat, storedCombat);
+                    CachePreparedCombat(null, storedRun.RunId, combat, storedCombat);
                     combats.Add(combat);
                 }
 
@@ -439,21 +463,78 @@ namespace STS2RitsuMetrics.Data.Models
             };
         }
 
-        private static StoredCombat GetOrCreateStoredCombat(string runId, CombatSnapshot combat,
-            JsonSerializerOptions options)
+        private static StoredCombat GetOrCreateStoredCombat(
+            string dataDirectory,
+            string runId,
+            CombatSnapshot combat,
+            JsonSerializerOptions options,
+            string fileName,
+            string filePath)
         {
-            if (CombatReferenceCache.TryGetValue(combat, out var referenced))
-                return referenced;
-            if (TryGetPreparedCombat(runId, combat, out var cached) && cached.Payload != null)
-                return cached;
+            if (TryGetPreparedCombat(dataDirectory, runId, combat, out var cached))
+            {
+                if (cached.PersistedFileName == fileName &&
+                    string.Equals(cached.PersistedDirectory, dataDirectory, StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(filePath))
+                    return cached;
+                if (cached.Payload != null)
+                    return cached;
+
+                if (cached.PersistedDirectory != null &&
+                    cached.PersistedFileName != null &&
+                    !string.Equals(cached.PersistedDirectory, dataDirectory, StringComparison.OrdinalIgnoreCase))
+                {
+                    var sourcePath = Path.Combine(cached.PersistedDirectory, cached.PersistedFileName);
+                    if (TryReadExistingCombatFile(sourcePath, cached, out var copied))
+                        return copied;
+                }
+
+                if (combat.Events.Count == 0 && (combat.Timeline?.Count ?? 0) == 0)
+                    LogWarning?.Invoke(
+                        $"Analytics combat file '{fileName}' was missing from '{dataDirectory}'; " +
+                        "rebuilding combat record from available snapshot data so history persistence can continue.");
+            }
 
             var uncompressed = JsonSerializer.SerializeToUtf8Bytes(combat, options);
             if (uncompressed.Length > MaxCombatUncompressedBytes)
                 throw new JsonException($"Combat '{combat.CombatId}' exceeds the supported size limit.");
 
             var stored = CreateStoredCombat(combat.CombatId, uncompressed);
-            CachePreparedCombat(runId, combat, stored);
+            CachePreparedCombat(dataDirectory, runId, combat, stored);
             return stored;
+        }
+
+        private static bool TryReadExistingCombatFile(
+            string sourcePath,
+            StoredCombat metadata,
+            out StoredCombat stored)
+        {
+            stored = null!;
+            if (!File.Exists(sourcePath))
+                return false;
+            try
+            {
+                var reference = new CombatFileReference(
+                    metadata.CombatId,
+                    metadata.PersistedFileName ?? string.Empty,
+                    metadata.Encoding,
+                    metadata.UncompressedLength,
+                    metadata.StoredLength,
+                    0,
+                    0,
+                    string.Empty,
+                    string.Empty,
+                    DateTimeOffset.UnixEpoch,
+                    null,
+                    true,
+                    0);
+                stored = ReadCombatFile(sourcePath, reference) with { PersistedFileName = null, PersistedDirectory = null };
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static StoredCombat CreateStoredCombat(string combatId, byte[] uncompressed)
@@ -465,6 +546,7 @@ namespace STS2RitsuMetrics.Data.Models
                     uncompressed.Length,
                     uncompressed,
                     checked(uncompressed.Length + CombatFileHeaderSize),
+                    null,
                     null);
 
             var compressed = Compress(uncompressed);
@@ -478,31 +560,87 @@ namespace STS2RitsuMetrics.Data.Models
                 uncompressed.Length,
                 payload,
                 checked(payload.Length + CombatFileHeaderSize),
+                null,
                 null);
         }
 
-        private static void CachePreparedCombat(string runId, CombatSnapshot combat, StoredCombat stored)
+        private static void CachePreparedCombat(
+            string? dataDirectory,
+            string runId,
+            CombatSnapshot combat,
+            StoredCombat stored)
         {
+            var normalizedDirectory = dataDirectory == null ? null : NormalizeDirectory(dataDirectory);
+            var entry = stored.PersistedDirectory == normalizedDirectory
+                ? stored
+                : stored with { PersistedDirectory = normalizedDirectory };
             CombatReferenceCache.Remove(combat);
-            CombatReferenceCache.Add(combat, stored);
+            CombatReferenceCache.Add(combat, entry);
             if (!combat.Completed)
                 return;
             lock (CacheGate)
             {
-                CompletedCombatCache[new(runId, combat.CombatId)] = stored;
+                CompletedCombatCache[new(normalizedDirectory ?? string.Empty, runId, combat.CombatId)] = entry;
             }
         }
 
-        private static bool TryGetPreparedCombat(string runId, CombatSnapshot combat, out StoredCombat stored)
+        private static bool TryGetPreparedCombat(
+            string? dataDirectory,
+            string runId,
+            CombatSnapshot combat,
+            out StoredCombat stored)
         {
-            if (CombatReferenceCache.TryGetValue(combat, out stored!))
+            var normalizedDirectory = dataDirectory == null ? null : NormalizeDirectory(dataDirectory);
+            if (CombatReferenceCache.TryGetValue(combat, out var referenced) &&
+                (normalizedDirectory == null ||
+                 referenced.Payload != null ||
+                 string.Equals(referenced.PersistedDirectory, normalizedDirectory, StringComparison.OrdinalIgnoreCase)))
+            {
+                stored = referenced;
                 return true;
+            }
+
             if (!combat.Completed)
+            {
+                stored = null!;
                 return false;
+            }
+
             lock (CacheGate)
             {
-                return CompletedCombatCache.TryGetValue(new(runId, combat.CombatId), out stored!);
+                if (normalizedDirectory != null)
+                {
+                    if (CompletedCombatCache.TryGetValue(new(normalizedDirectory, runId, combat.CombatId), out stored!))
+                        return true;
+                    if (CompletedCombatCache.TryGetValue(new(string.Empty, runId, combat.CombatId), out var unscoped) &&
+                        unscoped.Payload != null)
+                    {
+                        stored = unscoped;
+                        return true;
+                    }
+
+                    stored = null!;
+                    return false;
+                }
+
+                if (CompletedCombatCache.TryGetValue(new(string.Empty, runId, combat.CombatId), out stored!))
+                    return true;
+                foreach (var (key, value) in CompletedCombatCache)
+                    if (string.Equals(key.RunId, runId, StringComparison.Ordinal) &&
+                        string.Equals(key.CombatId, combat.CombatId, StringComparison.Ordinal))
+                    {
+                        stored = value;
+                        return true;
+                    }
+
+                stored = null!;
+                return false;
             }
+        }
+
+        private static string NormalizeDirectory(string directory)
+        {
+            return Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         }
 
         private static void WriteCombatFile(string filePath, StoredCombat stored)
@@ -560,7 +698,8 @@ namespace STS2RitsuMetrics.Data.Models
                 uncompressedLength,
                 payload,
                 fileBytes.Length,
-                reference.FileName);
+                reference.FileName,
+                Path.GetDirectoryName(filePath) is { } directory ? NormalizeDirectory(directory) : null);
             ValidateStoredCombat(stored);
             return stored;
         }
@@ -676,7 +815,21 @@ namespace STS2RitsuMetrics.Data.Models
             return false;
         }
 
-        private readonly record struct CombatStorageKey(string RunId, string CombatId);
+        private readonly record struct CombatStorageKey(string DataDirectory, string RunId, string CombatId);
+        private readonly record struct LoaderCombatKey(string RunId, string CombatId);
+
+        private sealed class WriteScope(string? previousDirectory) : IDisposable
+        {
+            private bool _disposed;
+
+            public void Dispose()
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
+                ActiveWriteDirectory.Value = previousDirectory;
+            }
+        }
 
         private sealed class LegacyHistoryArchive
         {
@@ -727,9 +880,9 @@ namespace STS2RitsuMetrics.Data.Models
 
         private sealed class FileCombatLoader(JsonSerializerOptions options)
         {
-            private readonly Dictionary<CombatStorageKey, IndexedCombat> _entries = [];
+            private readonly Dictionary<LoaderCombatKey, IndexedCombat> _entries = [];
             private readonly Lock _failureGate = new();
-            private readonly HashSet<CombatStorageKey> _failures = [];
+            private readonly HashSet<LoaderCombatKey> _failures = [];
             private readonly Lock _loadGate = new();
             private readonly JsonSerializerOptions _options = GetCompactOptions(options);
             private string? _dataDirectory;
@@ -762,20 +915,20 @@ namespace STS2RitsuMetrics.Data.Models
             {
                 lock (_loadGate)
                 {
-                    var key = new CombatStorageKey(previous.RunId, previous.CombatId);
+                    var key = new LoaderCombatKey(previous.RunId, previous.CombatId);
                     if (!_entries.TryGetValue(key, out var indexed) ||
                         !ReferenceEquals(indexed.Stub, previous))
                         return;
 
                     _entries[key] = indexed with { Stub = replacement };
                     if (CombatReferenceCache.TryGetValue(previous, out var stored))
-                        CachePreparedCombat(previous.RunId, replacement, stored);
+                        CachePreparedCombat(_dataDirectory, previous.RunId, replacement, stored);
                 }
             }
 
             private CombatSnapshot LoadCore(CombatSnapshot combat)
             {
-                var key = new CombatStorageKey(combat.RunId, combat.CombatId);
+                var key = new LoaderCombatKey(combat.RunId, combat.CombatId);
                 if (!_entries.TryGetValue(key, out var indexed) || !ReferenceEquals(indexed.Stub, combat))
                     return combat;
 
@@ -793,7 +946,7 @@ namespace STS2RitsuMetrics.Data.Models
                         || !string.Equals(loaded.RunId, combat.RunId, StringComparison.Ordinal))
                         throw new JsonException("History combat payload identity does not match its index.");
 
-                    CachePreparedCombat(combat.RunId, loaded, stored with { Payload = null });
+                    CachePreparedCombat(dataDirectory, combat.RunId, loaded, stored with { Payload = null });
                     return loaded;
                 }
                 catch (Exception exception)
@@ -812,7 +965,7 @@ namespace STS2RitsuMetrics.Data.Models
 
             private CombatSnapshot LoadSummaryCore(CombatSnapshot combat)
             {
-                var key = new CombatStorageKey(combat.RunId, combat.CombatId);
+                var key = new LoaderCombatKey(combat.RunId, combat.CombatId);
                 if (!_entries.TryGetValue(key, out var indexed))
                     return AnalysisSnapshotSelector.SummarizeCombat(combat);
 
@@ -957,7 +1110,8 @@ namespace STS2RitsuMetrics.Data.Models
             int UncompressedLength,
             byte[]? Payload,
             int StoredLength,
-            string? PersistedFileName);
+            string? PersistedFileName,
+            string? PersistedDirectory);
     }
 
     internal readonly record struct HistoryStorageWriteMetrics(

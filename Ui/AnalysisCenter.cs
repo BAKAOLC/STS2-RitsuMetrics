@@ -489,7 +489,8 @@ namespace STS2RitsuMetrics.Ui
                 var runText = string.Join(' ', run.RunId,
                     run.StartedAtUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture),
                     run.StartedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture),
-                    RunStatus(run, run.RunId == _activeRunId), RunMode(run), players);
+                    RunStatus(run, run.RunId == _activeRunId), RunMode(run), RunModeResolver.SearchTokens(run),
+                    players);
                 foreach (var combat in run.Combats)
                 {
                     var combatPlayers = string.Join(' ', combat.Players.Select(player =>
@@ -509,6 +510,14 @@ namespace STS2RitsuMetrics.Ui
             hash.Add(run.EndedAtUtc);
             hash.Add(run.IsVictory);
             hash.Add(run.IsAbandoned);
+            hash.Add(run.IsMultiplayer);
+            hash.Add(run.IsDaily);
+            hash.Add(run.Identity?.GameMode);
+            hash.Add(run.Identity?.GameModeName, StringComparer.Ordinal);
+            hash.Add(run.Identity?.IsCustomGame);
+            hash.Add(run.Identity?.GameVersion, StringComparer.Ordinal);
+            hash.Add(run.Identity?.GameBranch, StringComparer.Ordinal);
+            hash.Add(run.Identity?.ModVersion, StringComparer.Ordinal);
             hash.Add(run.Combats.Count);
             foreach (var combat in run.Combats)
             {
@@ -588,11 +597,12 @@ namespace STS2RitsuMetrics.Ui
 
         private static string RunMode(RunSnapshot run)
         {
-            return run.IsDaily
-                ? ModLocalization.Get("analysis.runMode.daily", "Daily")
-                : run.IsMultiplayer
-                    ? ModLocalization.Get("analysis.runMode.multiplayer", "Multiplayer")
-                    : ModLocalization.Get("analysis.runMode.standard", "Standard");
+            return RunModeResolver.FormatDisplay(run, ModLocalization.Get);
+        }
+
+        private static string? RunVersion(RunSnapshot run)
+        {
+            return RunModeResolver.FormatGameVersion(run);
         }
 
         private void SelectRun(string runId, bool toggleExpansion = false)
@@ -1164,17 +1174,31 @@ namespace STS2RitsuMetrics.Ui
             if (snapshot == null)
             {
                 _selectionTitle.Text = ModLocalization.Get("analysis.noData", "No analytics data yet");
-                _selectionMeta.Text = ModLocalization.Format("analysis.run",
+                var runMeta = ModLocalization.Format("analysis.run",
                     "Run · {0:yyyy-MM-dd HH:mm} · {1} combats", run.StartedAtUtc.ToLocalTime(), run.Combats.Count);
+                var runMode = RunMode(run);
+                if (!string.IsNullOrWhiteSpace(runMode))
+                    runMeta += $" · {runMode}";
+                var runVersion = RunVersion(run);
+                if (!string.IsNullOrWhiteSpace(runVersion))
+                    runMeta += $" · {runVersion}";
+                _selectionMeta.Text = runMeta;
                 return;
             }
 
             _selectionTitle.Text = snapshot.EncounterName;
-            _selectionMeta.Text = _scope.Selected == 1
+            var meta = _scope.Selected == 1
                 ? ModLocalization.Format("analysis.runMeta", "{0} combats · {1} rounds · started {2:g}",
                     run.Combats.Count, snapshot.RoundCount, run.StartedAtUtc.ToLocalTime())
                 : ModLocalization.Format("analysis.combatMeta", "Act {0} · Floor {1} · {2} rounds · {3:g}",
                     snapshot.ActIndex + 1, snapshot.Floor, snapshot.RoundCount, snapshot.StartedAtUtc.ToLocalTime());
+            var mode = RunMode(run);
+            if (!string.IsNullOrWhiteSpace(mode))
+                meta += $" · {mode}";
+            var version = RunVersion(run);
+            if (!string.IsNullOrWhiteSpace(version))
+                meta += $" · {version}";
+            _selectionMeta.Text = meta;
         }
 
         private void SetParameter(string key, string? value)

@@ -94,9 +94,50 @@ namespace STS2RitsuMetrics.Tests
         }
 
         [Fact]
+        public void DifferentGameModesAreRejected()
+        {
+            var target = Run("run-a", Identity("seed", gameMode: 1, gameModeName: "Standard"),
+                Combat("run-a", "combat-1", 1));
+            var source = Run("run-b", Identity("seed", gameMode: 3, gameModeName: "Dread"),
+                Combat("run-b", "combat-2", 2));
+
+            var result = RunMergeService.Analyze(target, source);
+
+            Assert.Equal(RunMergeFailure.ModeMismatch, result.Failure);
+        }
+
+        [Fact]
+        public void SameIntegerModeWithDifferentModeNamesIsRejected()
+        {
+            var target = Run("run-a", Identity("seed", gameMode: 3, gameModeName: "Custom", isCustomGame: true),
+                Combat("run-a", "combat-1", 1));
+            var source = Run("run-b", Identity("seed", gameMode: 3, gameModeName: "Dread", isCustomGame: false),
+                Combat("run-b", "combat-2", 2));
+
+            var result = RunMergeService.Analyze(target, source);
+
+            Assert.Equal(RunMergeFailure.ModeMismatch, result.Failure);
+        }
+
+        [Fact]
+        public void MergingEnrichesLegacyIdentityWithGameModeNameAndIsCustomGame()
+        {
+            var target = Run("target", Identity("seed", gameMode: 3), Combat("target", "combat-1", 1));
+            var source = Run("source", Identity("seed", gameMode: 3, gameModeName: "Dread", isCustomGame: false),
+                Combat("source", "combat-2", 2));
+
+            var result = RunMergeService.Analyze(target, source);
+
+            Assert.True(result.Success);
+            Assert.Equal("Dread", result.MergedRun!.Identity!.GameModeName);
+            Assert.False(result.MergedRun.Identity.IsCustomGame);
+        }
+
+        [Fact]
         public void TransferPackageRoundTripsACompleteRun()
         {
-            var original = Run("run", Identity("seed"), Combat("run", "combat-1", 1));
+            var original = Run("run", Identity("seed", gameMode: 3, gameModeName: "Dread", isCustomGame: true),
+                Combat("run", "combat-1", 1));
 
             var payload = RunTransferService.Serialize(original);
             var success = RunTransferService.TryDeserialize(payload, out var restored, out var error);
@@ -105,6 +146,9 @@ namespace STS2RitsuMetrics.Tests
             Assert.Equal(original.RunId, restored!.RunId);
             Assert.Equal(original.Identity!.Seed, restored.Identity!.Seed);
             Assert.Equal(original.Identity.StartedAtUnixSeconds, restored.Identity.StartedAtUnixSeconds);
+            Assert.Equal(original.Identity.GameMode, restored.Identity.GameMode);
+            Assert.Equal(original.Identity.GameModeName, restored.Identity.GameModeName);
+            Assert.Equal(original.Identity.IsCustomGame, restored.Identity.IsCustomGame);
             Assert.Equal(original.Identity.Players, restored.Identity.Players);
             Assert.Equal(original.Identity.ModifierIds, restored.Identity.ModifierIds);
             Assert.Equal(original.Combats.Single().CombatId, restored.Combats.Single().CombatId);
@@ -130,16 +174,25 @@ namespace STS2RitsuMetrics.Tests
             };
         }
 
-        private static RunIdentitySnapshot Identity(string seed, int ascension = 10)
+        private static RunIdentitySnapshot Identity(
+            string seed,
+            int ascension = 10,
+            int gameMode = 0,
+            string? gameModeName = null,
+            bool? isCustomGame = null)
         {
             return new(
                 1_700_000_000,
                 seed,
-                0,
+                gameMode,
                 ascension,
                 null,
                 [new(1, "ironclad")],
-                []);
+                [])
+            {
+                GameModeName = gameModeName,
+                IsCustomGame = isCustomGame,
+            };
         }
 
         private static CombatSnapshot Combat(string runId, string combatId, int floor)
