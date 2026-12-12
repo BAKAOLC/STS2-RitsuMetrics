@@ -57,6 +57,8 @@ namespace STS2RitsuMetrics.Capture
         internal List<ModifierCapture> Modifiers { get; } = [];
         internal List<FactorModifierCapture> FactorModifiers { get; } = [];
         internal List<HpLossPassCapture> HpLossPasses { get; } = [];
+        internal List<(AbstractModel Model, string MethodName)> ActiveModifiers { get; } = [];
+        internal List<(AbstractModel Model, string MethodName)> ActiveFactorModifiers { get; } = [];
 
         internal int ExpectedResultCount
         {
@@ -203,9 +205,21 @@ namespace STS2RitsuMetrics.Capture
             var calculation = CurrentCalculationValue.Value;
             if (calculation == null)
                 return null;
+            var methodName = Layout(method).MethodName;
+            if (IsActiveModifier(calculation.ActiveModifiers, model, methodName))
+                return null;
+            calculation.ActiveModifiers.Add((model, methodName));
             var input = calculation.CurrentValue;
-            return new(calculation, model, Layout(method).MethodName, input,
+            return new(calculation, model, methodName, input,
                 calculation.FactorModifiers.Count);
+        }
+
+        internal static void ReleaseModifier(ModifierState? state)
+        {
+            if (state == null || state.Released)
+                return;
+            state.Released = true;
+            RemoveActiveModifier(state.Calculation.ActiveModifiers, state.Model, state.MethodName);
         }
 
         internal static FactorModifierState? BeginFactorModifier(AbstractModel model, MethodBase method, object[] args)
@@ -214,13 +228,27 @@ namespace STS2RitsuMetrics.Capture
             if (calculation == null)
                 return null;
             var layout = Layout(method);
+            if (IsActiveModifier(calculation.ActiveFactorModifiers, model, layout.MethodName))
+                return null;
+            calculation.ActiveFactorModifiers.Add((model, layout.MethodName));
             var amount = Argument<decimal>(args, layout.AmountIndex);
             return new(calculation, model, layout.MethodName, amount);
         }
 
+        internal static void ReleaseFactorModifier(FactorModifierState? state)
+        {
+            if (state == null || state.Released)
+                return;
+            state.Released = true;
+            RemoveActiveModifier(state.Calculation.ActiveFactorModifiers, state.Model, state.MethodName);
+        }
+
         internal static void CompleteFactorModifier(FactorModifierState? state, decimal result)
         {
-            if (state == null || result == state.InputFactor)
+            if (state == null)
+                return;
+            ReleaseFactorModifier(state);
+            if (result == state.InputFactor)
                 return;
             state.Calculation.FactorModifiers.Add(new(
                 GameDescriptorFactory.Model(state.Model),
@@ -228,6 +256,32 @@ namespace STS2RitsuMetrics.Capture
                 result,
                 state.Model,
                 state.MethodName));
+        }
+
+        private static bool IsActiveModifier(
+            List<(AbstractModel Model, string MethodName)> active,
+            AbstractModel model,
+            string methodName)
+        {
+            for (var index = active.Count - 1; index >= 0; index--)
+                if (ReferenceEquals(active[index].Model, model) &&
+                    string.Equals(active[index].MethodName, methodName, StringComparison.Ordinal))
+                    return true;
+            return false;
+        }
+
+        private static void RemoveActiveModifier(
+            List<(AbstractModel Model, string MethodName)> active,
+            AbstractModel model,
+            string methodName)
+        {
+            for (var index = active.Count - 1; index >= 0; index--)
+                if (ReferenceEquals(active[index].Model, model) &&
+                    string.Equals(active[index].MethodName, methodName, StringComparison.Ordinal))
+                {
+                    active.RemoveAt(index);
+                    return;
+                }
         }
 
         internal static HpLossState? BeginHpLoss(MethodBase method, object[] args)
@@ -274,10 +328,11 @@ namespace STS2RitsuMetrics.Capture
                 CurrentCalculationValue.Value = state.Previous;
         }
 
-        internal static void CompleteModifier(ModifierState? state, decimal result)
+        internal static void CompleteModifier(ModifierState? state, decimal result, SourceDescriptor? explicitSource = null)
         {
             if (state == null)
                 return;
+            ReleaseModifier(state);
             var calculation = state.Calculation;
             var stage = state.MethodName switch
             {
@@ -338,7 +393,7 @@ namespace STS2RitsuMetrics.Capture
                 return;
             calculation.CurrentValue = output;
             AddModifier(calculation, state.Model, stage, state.InputValue, output, contribution, factor,
-                state.MethodName);
+                state.MethodName, explicitSource);
         }
 
         private static void AddModifier(
@@ -349,12 +404,13 @@ namespace STS2RitsuMetrics.Capture
             decimal output,
             decimal contribution,
             decimal? factor,
-            string context)
+            string context,
+            SourceDescriptor? explicitSource = null)
         {
             if (contribution == 0m && !(stage == DamageContributionStage.Multiplicative && factor != 1m))
                 return;
             calculation.Modifiers.Add(new(
-                GameDescriptorFactory.Model(model),
+                explicitSource ?? GameDescriptorFactory.Model(model),
                 stage,
                 input,
                 output,
@@ -554,13 +610,19 @@ namespace STS2RitsuMetrics.Capture
             AbstractModel Model,
             string MethodName,
             decimal InputValue,
-            int FactorModifierStartIndex);
+            int FactorModifierStartIndex)
+        {
+            internal bool Released { get; set; }
+        }
 
         internal sealed record FactorModifierState(
             DamageCalculationCapture Calculation,
             AbstractModel Model,
             string MethodName,
-            decimal InputFactor);
+            decimal InputFactor)
+        {
+            internal bool Released { get; set; }
+        }
 
         internal sealed record HpLossState(
             DamageCalculationCapture Calculation,

@@ -36,7 +36,9 @@ namespace STS2RitsuMetrics.Capture
             "ModifyWeakMultiplier",
         ];
 
+        private static readonly Lock PatchRefreshGate = new();
         private static bool _initialized;
+        private static int _refreshBatchSequence;
         private static readonly HashSet<MethodBase> PatchedModelMethods = [];
         private static ModPatcher? _patcher;
         private static int _skippedDamageCalculations;
@@ -53,19 +55,12 @@ namespace STS2RitsuMetrics.Capture
                 return;
 
             var builder = new DynamicPatchBuilder("timeline_capture");
-            builder.Add(
-                AccessTools.Method(typeof(Hook), nameof(Hook.AfterRoomEntered),
-                    [typeof(IRunState), typeof(AbstractRoom)]),
-                CapturePatchMethod(nameof(CombatRoomPrefix), Priority.First),
-                isCritical: true,
-                description: "Start attribution before room-entry relic effects");
             AddDamageRequestPatch(builder);
             AddDamageCalculationPatch(builder);
             AddHpLossCalculationPatch(builder);
             AddPreBlockRedirectPatch(builder);
             AddDoomExecutionPatch(builder);
             AddExplicitKillPatch(builder);
-            AddModelPatches(builder);
 
             _patcher = RitsuLibFramework.CreatePatcher(ModConstants.ModId, "timeline-capture",
                 "causal timeline capture");
@@ -74,20 +69,50 @@ namespace STS2RitsuMetrics.Capture
                     "One or more critical timeline capture patches could not be applied.");
 
             _initialized = true;
-            Main.Logger.Info($"Installed {builder.Patches.Count} adaptive timeline capture patches.");
+            Main.Logger.Info(
+                $"Installed {builder.Patches.Count} core timeline capture patches; model patches deferred until post-load.");
         }
 
         internal static void RefreshModelPatches()
         {
-            if (!_initialized || _patcher == null)
-                return;
-            var builder = new DynamicPatchBuilder("timeline_capture_late");
-            AddModelPatches(builder);
-            if (builder.Patches.Count == 0)
-                return;
-            if (!_patcher.ApplyDynamic(builder))
-                Main.Logger.Warn("Some optional late-loaded model timeline patches could not be applied.");
-            Main.Logger.Info($"Installed {builder.Patches.Count} late-loaded model timeline capture patches.");
+            lock (PatchRefreshGate)
+            {
+                if (!_initialized || _patcher == null)
+                    return;
+                var batchId = ++_refreshBatchSequence;
+                var builder = new DynamicPatchBuilder($"timeline_capture_models_{batchId}");
+                var candidateMethods = new List<MethodBase>();
+                AddModelPatches(builder, candidateMethods);
+                if (builder.Patches.Count == 0)
+                    return;
+
+                var appliedAll = _patcher.ApplyDynamic(builder);
+                var ownerId = _patcher.PatcherId;
+                var confirmedCount = 0;
+                foreach (var method in candidateMethods)
+                {
+                    if (!IsPatchedByOwner(method, ownerId))
+                        continue;
+                    if (PatchedModelMethods.Add(method))
+                        confirmedCount++;
+                }
+
+                if (!appliedAll || confirmedCount < candidateMethods.Count)
+                    Main.Logger.Warn(
+                        $"Some optional model timeline patches could not be applied ({confirmedCount}/{candidateMethods.Count} confirmed).");
+                else
+                    Main.Logger.Info($"Installed {confirmedCount} model timeline capture patches.");
+            }
+        }
+
+        private static bool IsPatchedByOwner(MethodBase method, string ownerId)
+        {
+            var info = Harmony.GetPatchInfo(method);
+            if (info == null)
+                return false;
+
+            return info.Prefixes.Any(patch => string.Equals(patch.owner, ownerId, StringComparison.Ordinal)) &&
+                   info.Postfixes.Any(patch => string.Equals(patch.owner, ownerId, StringComparison.Ordinal));
         }
 
         internal static SkippedOriginalDiagnostics ConsumeSkippedOriginalDiagnostics()
@@ -126,12 +151,6 @@ namespace STS2RitsuMetrics.Capture
                 finalizer: CapturePatchMethod(nameof(DamageRequestFinalizer), Priority.Last),
                 isCritical: true,
                 description: "Capture the causal scope of actual damage requests");
-        }
-
-        private static void CombatRoomPrefix(IRunState __0, AbstractRoom __1)
-        {
-            if (!CaptureBridge.IsSpeculative && __1 is CombatRoom room)
-                CaptureBridge.CombatRoomStarting?.Invoke(__0, room);
         }
 
         private static void AddDamageCalculationPatch(DynamicPatchBuilder builder)
@@ -233,7 +252,7 @@ namespace STS2RitsuMetrics.Capture
                 description: "Distinguish explicit death cleanup from attributable HP loss");
         }
 
-        private static void AddModelPatches(DynamicPatchBuilder builder)
+        private static void AddModelPatches(DynamicPatchBuilder builder, List<MethodBase> candidateMethods)
         {
             var baseHooks = typeof(AbstractModel)
                 .GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
@@ -252,21 +271,28 @@ namespace STS2RitsuMetrics.Capture
             var modelFinalizer = CapturePatchMethod(nameof(ModelHookFinalizer), Priority.Last);
             var modifierPrefix = CapturePatchMethod(nameof(ModifierPrefix), Priority.First);
             var modifierPostfix = CapturePatchMethod(nameof(ModifierPostfix), Priority.Last);
+            var modifierFinalizer = CapturePatchMethod(nameof(ModifierFinalizer), Priority.Last);
             var factorModifierPrefix = CapturePatchMethod(nameof(FactorModifierPrefix), Priority.First);
             var factorModifierPostfix = CapturePatchMethod(nameof(FactorModifierPostfix), Priority.Last);
+            var factorModifierFinalizer = CapturePatchMethod(nameof(FactorModifierFinalizer), Priority.Last);
 
+            var queued = new HashSet<MethodBase>();
             foreach (var type in GetLoadableTypes().Where(type =>
-                         !type.IsAbstract && typeof(AbstractModel).IsAssignableFrom(type)))
+                         type != typeof(AbstractModel) && typeof(AbstractModel).IsAssignableFrom(type) &&
+                         !type.ContainsGenericParameters))
             foreach (var method in type.GetMethods(BindingFlags.Instance | BindingFlags.Public |
                                                    BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
             {
-                if (method.IsAbstract || method.ContainsGenericParameters)
+                if (method.IsAbstract || method.ContainsGenericParameters || PatchedModelMethods.Contains(method))
                     continue;
+                var baseDef = method.GetBaseDefinition();
                 if (typeof(Task).IsAssignableFrom(method.ReturnType) &&
-                    (baseHooks.Contains(method.GetBaseDefinition()) || orbHooks.Contains(method.GetBaseDefinition())))
+                    method.DeclaringType != baseDef.DeclaringType &&
+                    (baseHooks.Contains(baseDef) || orbHooks.Contains(baseDef)))
                 {
-                    if (!PatchedModelMethods.Add(method))
+                    if (!queued.Add(method))
                         continue;
+                    candidateMethods.Add(method);
                     builder.Add(
                         method,
                         modelPrefix,
@@ -277,26 +303,32 @@ namespace STS2RitsuMetrics.Capture
                     continue;
                 }
 
-                if (method.ReturnType == typeof(decimal) && ModifierNames.Contains(method.Name, StringComparer.Ordinal))
+                if (method.ReturnType == typeof(decimal) && ModifierNames.Contains(method.Name, StringComparer.Ordinal) &&
+                    method.DeclaringType != baseDef.DeclaringType)
                 {
-                    if (!PatchedModelMethods.Add(method))
+                    if (!queued.Add(method))
                         continue;
+                    candidateMethods.Add(method);
                     builder.Add(
                         method,
                         modifierPrefix,
                         modifierPostfix,
+                        finalizer: modifierFinalizer,
                         isCritical: false,
                         description: $"Capture damage contribution from {type.FullName}.{method.Name}");
                 }
                 else if (method.ReturnType == typeof(decimal) &&
-                         FactorModifierNames.Contains(method.Name, StringComparer.Ordinal))
+                         FactorModifierNames.Contains(method.Name, StringComparer.Ordinal) &&
+                         method.DeclaringType != baseDef.DeclaringType)
                 {
-                    if (!PatchedModelMethods.Add(method))
+                    if (!queued.Add(method))
                         continue;
+                    candidateMethods.Add(method);
                     builder.Add(
                         method,
                         factorModifierPrefix,
                         factorModifierPostfix,
+                        finalizer: factorModifierFinalizer,
                         isCritical: false,
                         description: $"Capture nested multiplier contribution from {type.FullName}.{method.Name}");
                 }
@@ -488,9 +520,21 @@ namespace STS2RitsuMetrics.Capture
             DamageCaptureHub.ModifierState? __state)
         {
             if (__runOriginal)
+            {
                 DamageCaptureHub.CompleteModifier(__state, __result);
+            }
             else if (__state != null)
+            {
+                DamageCaptureHub.ReleaseModifier(__state);
                 Interlocked.Increment(ref _skippedModifiers);
+            }
+        }
+
+        private static Exception? ModifierFinalizer(Exception? __exception,
+            DamageCaptureHub.ModifierState? __state)
+        {
+            DamageCaptureHub.ReleaseModifier(__state);
+            return __exception;
         }
 
         private static void FactorModifierPrefix(AbstractModel __instance, MethodBase __originalMethod, object[] __args,
@@ -503,9 +547,21 @@ namespace STS2RitsuMetrics.Capture
             DamageCaptureHub.FactorModifierState? __state)
         {
             if (__runOriginal)
+            {
                 DamageCaptureHub.CompleteFactorModifier(__state, __result);
+            }
             else if (__state != null)
+            {
+                DamageCaptureHub.ReleaseFactorModifier(__state);
                 Interlocked.Increment(ref _skippedModifiers);
+            }
+        }
+
+        private static Exception? FactorModifierFinalizer(Exception? __exception,
+            DamageCaptureHub.FactorModifierState? __state)
+        {
+            DamageCaptureHub.ReleaseFactorModifier(__state);
+            return __exception;
         }
     }
 

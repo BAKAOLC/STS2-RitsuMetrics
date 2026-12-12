@@ -29,12 +29,13 @@ namespace STS2RitsuMetrics.Core
 
         internal MetricsChange Merge(MetricsChange other)
         {
-            var thisHasMetrics = (Kind & MetricsChangeKind.Metrics) != 0;
-            var otherHasMetrics = (other.Kind & MetricsChangeKind.Metrics) != 0;
+            const MetricsChangeKind metricScopedKinds = MetricsChangeKind.Metrics | MetricsChangeKind.Events;
+            var thisHasMetricScope = (Kind & metricScopedKinds) != 0;
+            var otherHasMetricScope = (other.Kind & metricScopedKinds) != 0;
             IReadOnlySet<string>? metricIds;
-            if (!thisHasMetrics)
+            if (!thisHasMetricScope)
                 metricIds = other.MetricIds;
-            else if (!otherHasMetrics)
+            else if (!otherHasMetricScope)
                 metricIds = MetricIds;
             else if (MetricIds == null || other.MetricIds == null)
                 metricIds = null;

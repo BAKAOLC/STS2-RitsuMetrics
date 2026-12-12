@@ -39,7 +39,6 @@ namespace STS2RitsuMetrics.Capture
         internal static Action<DamageRequestCapture, IReadOnlyList<DamageResult>>? DamageRequestCompleted { get; set; }
         internal static Func<string?>? FallbackParentResolver { get; set; }
         internal static Func<bool>? IsCombatActive { get; set; }
-        internal static Action<IRunState, CombatRoom>? CombatRoomStarting { get; set; }
 
         internal static bool IsSpeculative => SpeculativeExecutionSession.Current != null;
 
@@ -61,10 +60,17 @@ namespace STS2RitsuMetrics.Capture
 
         internal static ScopeState? EnterModel(AbstractModel model, string hookName)
         {
+            return EnterModel(model, hookName, null);
+        }
+
+        internal static ScopeState? EnterModel(AbstractModel model, string hookName, SourceDescriptor? explicitSource)
+        {
             if (!CaptureBridge.Active)
                 return null;
             var previous = CurrentFrame.Value;
-            var source = GameDescriptorFactory.Model(model);
+            if (IsReentrantModelHook(previous, model, hookName))
+                return null;
+            var source = explicitSource ?? GameDescriptorFactory.Model(model);
             var frame = new ScopeFrame(
                 $"effect:{Interlocked.Increment(ref _scopeSequence)}",
                 previous,
@@ -75,6 +81,15 @@ namespace STS2RitsuMetrics.Capture
                 false);
             CurrentFrame.Value = frame;
             return new(frame, previous);
+        }
+
+        private static bool IsReentrantModelHook(ScopeFrame? frame, AbstractModel model, string hookName)
+        {
+            for (var current = frame; current != null; current = current.Parent)
+                if (ReferenceEquals(current.Model, model) &&
+                    string.Equals(current.ActionId, hookName, StringComparison.Ordinal))
+                    return true;
+            return false;
         }
 
         internal static ScopeState EnterExplicit(string eventId, AbstractModel? model, SourceDescriptor? source,

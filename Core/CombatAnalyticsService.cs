@@ -24,6 +24,7 @@ using STS2RitsuMetrics.Api;
 using STS2RitsuMetrics.Capture;
 using STS2RitsuMetrics.Data;
 using STS2RitsuMetrics.Domain;
+using STS2RitsuMetrics.Ui;
 
 namespace STS2RitsuMetrics.Core
 {
@@ -86,7 +87,6 @@ namespace STS2RitsuMetrics.Core
             CaptureBridge.FallbackParentResolver = null;
             CaptureBridge.EffectMaterialized = null;
             CaptureBridge.DamageRequestCompleted = null;
-            CaptureBridge.CombatRoomStarting = null;
             ModData.HistoryReady -= OnHistoryReady;
         }
 
@@ -97,16 +97,23 @@ namespace STS2RitsuMetrics.Core
             CaptureBridge.FallbackParentResolver = () => _activeTurnEventId;
             CaptureBridge.EffectMaterialized = OnEffectMaterialized;
             CaptureBridge.DamageRequestCompleted = OnDamageRequestCompleted;
-            CaptureBridge.CombatRoomStarting = (runState, room) =>
-                StartCombat(new(runState, room.CombatState, DateTimeOffset.UtcNow));
 
             Subscribe<ProfileDataReadyEvent>(_ => MetricsRepository.ReconcileLegacyMultiplayerRuns());
+            Subscribe<ModsLoadedEvent>(_ => OnPostLoadContentReady());
+            Subscribe<ModelRegistryInitializedEvent>(_ => OnPostLoadContentReady());
+            Subscribe<EssentialInitializationCompletedEvent>(_ => OnPostLoadContentReady());
+            Subscribe<GameReadyEvent>(_ => OnPostLoadContentReady());
             Subscribe<RunStartedEvent>(OnRunStarted);
-            Subscribe<GameReadyEvent>(_ => TimelineCapturePatches.RefreshModelPatches());
-            Subscribe<MainMenuReadyEvent>(_ => OnMainMenuReady());
+            Subscribe<MainMenuReadyEvent>(_ =>
+            {
+                OnPostLoadContentReady();
+                OnMainMenuReady();
+            });
             Subscribe<RunLoadedEvent>(OnRunLoaded);
             Subscribe<RunSavedEvent>(OnRunSaved, false);
             Subscribe<RunEndedEvent>(EndRun);
+            Subscribe<RunCleaningUpEvent>(OnRunCleaningUp, false);
+            Subscribe<CombatSetUpEvent>(OnCombatSetUp, false);
             Subscribe<CombatStartingEvent>(StartCombat);
             Subscribe<CombatEndedEvent>(EndCombat);
             Subscribe<RoomExitedEvent>(OnRoomExited, false);
@@ -135,6 +142,24 @@ namespace STS2RitsuMetrics.Core
             Subscribe<CreatureDiedEvent>(OnCreatureDied, false);
 
             TimelineCapturePatches.Initialize();
+        }
+
+        private static void OnPostLoadContentReady()
+        {
+            TimelineCapturePatches.RefreshModelPatches();
+            CharacterPortraitCache.InvalidateAll();
+        }
+
+        private void OnCombatSetUp(CombatSetUpEvent evt)
+        {
+            TimelineCapturePatches.RefreshModelPatches();
+            StartCombat(new(evt.RunState, evt.CombatState, evt.OccurredAtUtc));
+        }
+
+        private void OnRunCleaningUp(RunCleaningUpEvent evt)
+        {
+            if (_activeCombat != null && RunManager.Instance.IsGameOver)
+                FinalizeActiveCombat(evt.OccurredAtUtc);
         }
 
         private void OnMainMenuReady()
@@ -328,6 +353,7 @@ namespace STS2RitsuMetrics.Core
         {
             if (_captureActive && ReferenceEquals(_currentState, evt.CombatState))
                 return;
+            TimelineCapturePatches.RefreshModelPatches();
             var run = _liveRun ?? repository.LiveRun;
             if (run == null)
             {
@@ -456,6 +482,8 @@ namespace STS2RitsuMetrics.Core
 
         private void EndCombat(CombatEndedEvent evt)
         {
+            if (_activeCombat == null)
+                return;
             ProcessHistoryChanges();
             AddTimeline(CombatTimelineKind.Combat, TimelineEventPhase.Completed, "combat.end",
                 _activeCombat?.EncounterName ?? string.Empty,

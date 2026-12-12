@@ -106,11 +106,13 @@ namespace STS2RitsuMetrics.Core
         {
             return model switch
             {
-                CardModel card => Player(card.Owner),
-                PowerModel power => Creature(power.Owner),
-                PotionModel potion => Player(potion.Owner),
-                OrbModel orb => Player(orb.Owner),
-                RelicModel relic => Player(relic.Owner),
+                CardModel { Owner: { } owner } => Player(owner),
+                PowerModel { Owner: { } owner } => Creature(owner),
+                PotionModel { Owner: { } owner } => Player(owner),
+                OrbModel { Owner: { } owner } => Player(owner),
+                RelicModel { Owner: { } owner } => Player(owner),
+                EnchantmentModel { Card.Owner: { } owner } => Player(owner),
+                AfflictionModel { Card.Owner: { } owner } => Player(owner),
                 _ => null,
             };
         }
