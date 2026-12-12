@@ -21,7 +21,7 @@
     <Import Project="Sts2PathDiscovery.props"/>
 
     <ItemGroup>
-        <PackageReference Include="STS2.RitsuLib" Version="0.4.65"/>
+        <PackageReference Include="STS2.RitsuLib" Version="0.6.21"/>
     </ItemGroup>
 
     <ItemGroup>
@@ -38,6 +38,8 @@
         <Content Include="THIRD-PARTY-NOTICES.txt"/>
         <EmbeddedResource Include="Localization\*.json"
                           LogicalName="STS2RitsuMetrics.Localization.%(Filename)%(Extension)"/>
+        <EmbeddedResource Include="Themes\*.theme.json"
+                          LogicalName="STS2RitsuMetrics.Themes.%(Filename)%(Extension)"/>
     </ItemGroup>
 
     <Target Name="ValidateGameInstall" BeforeTargets="ResolveAssemblyReferences">
