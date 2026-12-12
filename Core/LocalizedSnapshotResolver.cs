@@ -215,15 +215,16 @@ namespace STS2RitsuMetrics.Core
             {
                 var contribution = damage.Contributions[index];
                 var source = ResolveSource(contribution.Source, resolver);
-                var providers = contribution.Providers?.Select(share => share with
-                {
-                    Source = ResolveSource(share.Source, resolver),
-                    Contributor = ResolveEntity(share.Contributor, localizePlayers, resolver),
-                }).ToArray();
-                if (ReferenceEquals(source, contribution.Source) && contributions == null && providers == null)
+                var providers = ResolveDamageProviders(contribution.Providers, localizePlayers, resolver);
+                if (ReferenceEquals(source, contribution.Source) &&
+                    ReferenceEquals(providers, contribution.Providers) &&
+                    contributions == null)
                     continue;
                 contributions ??= damage.Contributions.ToArray();
-                contributions[index] = contribution with { Source = source, Providers = providers };
+                contributions[index] = ReferenceEquals(source, contribution.Source) &&
+                                       ReferenceEquals(providers, contribution.Providers)
+                    ? contribution
+                    : contribution with { Source = source, Providers = providers };
             }
 
             DamageAttributionShare[]? attributionShares = null;
@@ -253,6 +254,38 @@ namespace STS2RitsuMetrics.Core
                     Contributions = contributions ?? damage.Contributions,
                     AttributionShares = attributionShares ?? damage.AttributionShares,
                 };
+        }
+
+        private static IReadOnlyList<DamageAttributionShare>? ResolveDamageProviders(
+            IReadOnlyList<DamageAttributionShare>? providers,
+            bool localizePlayers,
+            ResolutionContext resolver)
+        {
+            if (providers == null || providers.Count == 0)
+                return providers;
+
+            DamageAttributionShare[]? resolved = null;
+            for (var index = 0; index < providers.Count; index++)
+            {
+                var share = providers[index];
+                var contributor = ResolveEntity(share.Contributor, localizePlayers, resolver);
+                var source = ResolveSource(share.Source, resolver);
+                if (ReferenceEquals(contributor, share.Contributor) &&
+                    ReferenceEquals(source, share.Source) &&
+                    resolved == null)
+                    continue;
+                resolved ??= providers.ToArray();
+                resolved[index] = ReferenceEquals(contributor, share.Contributor) &&
+                                  ReferenceEquals(source, share.Source)
+                    ? share
+                    : share with
+                    {
+                        Contributor = contributor,
+                        Source = source,
+                    };
+            }
+
+            return resolved ?? providers;
         }
 
         private static EntityDescriptor ResolveEntity(

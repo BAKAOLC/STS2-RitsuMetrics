@@ -154,9 +154,9 @@ namespace STS2RitsuMetrics.Ui
         private const float MinimumOverflowContextWidth = 48f;
         private readonly HBoxContainer _footer;
         private readonly Label _footerContext;
-        private readonly Button _pageNext = new() { Text = "›" };
-        private readonly Button _pagePrevious = new() { Text = "‹" };
-        private readonly Label _pageStatus = new();
+        private Button? _pageNext;
+        private Button? _pagePrevious;
+        private Label? _pageStatus;
         private readonly Dictionary<string, ReconciledRowState> _reconciledRows = new(StringComparer.Ordinal);
         private readonly VariableRowHeightCache _variableRowHeights = new();
         private RendererChromeState? _chromeState;
@@ -375,9 +375,9 @@ namespace STS2RitsuMetrics.Ui
 
             EnsurePagingControls(context.Style);
             _pageRefresh = () => Refresh(context);
-            _pagePrevious.Disabled = _pageIndex == 0;
-            _pageNext.Disabled = _pageIndex == pageCount - 1;
-            _pageStatus.Text = $"{_pageIndex + 1}/{pageCount} · {items.Count}";
+            _pagePrevious!.Disabled = _pageIndex == 0;
+            _pageNext!.Disabled = _pageIndex == pageCount - 1;
+            _pageStatus!.Text = $"{_pageIndex + 1}/{pageCount} · {items.Count}";
             _pagePrevious.Visible = true;
             _pageStatus.Visible = true;
             _pageNext.Visible = true;
@@ -389,13 +389,16 @@ namespace STS2RitsuMetrics.Ui
             if (_pagingControlsAdded)
                 return;
             _pagingControlsAdded = true;
-            _pagePrevious.CustomMinimumSize = new(38f, 0f);
-            _pageNext.CustomMinimumSize = new(38f, 0f);
+            _pagePrevious = new() { Text = "‹", CustomMinimumSize = new(38f, 0f) };
+            _pageNext = new() { Text = "›", CustomMinimumSize = new(38f, 0f) };
+            _pageStatus = new()
+            {
+                CustomMinimumSize = new(82f, 0f),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
             DashboardControlTheme.ApplyButton(_pagePrevious, DashboardButtonKind.Subtle, true, style);
             DashboardControlTheme.ApplyButton(_pageNext, DashboardButtonKind.Subtle, true, style);
-            _pageStatus.CustomMinimumSize = new(82f, 0f);
-            _pageStatus.HorizontalAlignment = HorizontalAlignment.Center;
-            _pageStatus.VerticalAlignment = VerticalAlignment.Center;
             _pageStatus.Modulate = ColorOf(style.SecondaryTextColor);
             _pagePrevious.Pressed += () =>
             {
@@ -419,9 +422,12 @@ namespace STS2RitsuMetrics.Ui
             _pageRefresh = null;
             if (!_pagingControlsAdded)
                 return;
-            _pagePrevious.Visible = false;
-            _pageStatus.Visible = false;
-            _pageNext.Visible = false;
+            if (_pagePrevious != null)
+                _pagePrevious.Visible = false;
+            if (_pageStatus != null)
+                _pageStatus.Visible = false;
+            if (_pageNext != null)
+                _pageNext.Visible = false;
         }
 
         private void ApplyVirtualizedRows()
@@ -1204,9 +1210,12 @@ namespace STS2RitsuMetrics.Ui
 
         private static ColorRect MeterTextBackdrop()
         {
+            var backdrop = RitsuMetricsThemeRuntime.CurrentPalette.IsLight
+                ? "261E165C"
+                : PlayerColorPalette.MeterTextBackdropColor;
             return new()
             {
-                Color = ColorOf(PlayerColorPalette.MeterTextBackdropColor),
+                Color = ColorOf(backdrop),
                 MouseFilter = Control.MouseFilterEnum.Ignore,
                 LayoutMode = 1,
                 AnchorsPreset = (int)Control.LayoutPreset.FullRect,
@@ -3644,19 +3653,12 @@ namespace STS2RitsuMetrics.Ui
 
     internal static class CharacterPortraitCache
     {
-        private static readonly Dictionary<string, CharacterModel?> Models =
+        private static readonly Dictionary<string, CharacterModel> Models =
             new(StringComparer.OrdinalIgnoreCase);
 
         internal static Texture2D? Get(string characterId)
         {
-            if (string.IsNullOrWhiteSpace(characterId))
-                return null;
-            if (!Models.TryGetValue(characterId, out var model))
-            {
-                model = Resolve(characterId);
-                Models[characterId] = model;
-            }
-
+            var model = GetModel(characterId);
             if (model == null)
                 return null;
             var texture = model.IconTexture;
@@ -3674,6 +3676,11 @@ namespace STS2RitsuMetrics.Ui
         internal static void Invalidate(string characterId)
         {
             Models.Remove(characterId);
+        }
+
+        internal static void InvalidateAll()
+        {
+            Models.Clear();
         }
 
         private static CharacterModel? Resolve(string characterId)
@@ -3697,7 +3704,8 @@ namespace STS2RitsuMetrics.Ui
             if (Models.TryGetValue(characterId, out var model))
                 return model;
             model = Resolve(characterId);
-            Models[characterId] = model;
+            if (model != null)
+                Models[characterId] = model;
             return model;
         }
     }

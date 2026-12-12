@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
+using STS2RitsuLib.Ui.Virtualization;
+
 namespace STS2RitsuMetrics.Ui
 {
     internal readonly record struct VirtualListRange(int Start, int End)
@@ -17,12 +19,15 @@ namespace STS2RitsuMetrics.Ui
                 return new(0, 0);
 
             var effectiveViewport = viewportHeight > 0d ? viewportHeight : itemExtent * 12d;
-            var firstVisible = Math.Clamp((int)Math.Floor(Math.Max(0d, scrollOffset) / itemExtent),
-                0, itemCount - 1);
-            var visibleCount = Math.Max(1, (int)Math.Ceiling(effectiveViewport / itemExtent) + 1);
-            var start = Math.Max(0, firstVisible - Math.Max(0, overscan));
-            var end = Math.Min(itemCount, firstVisible + visibleCount + Math.Max(0, overscan));
-            return new(start, end);
+            var clampedScroll = Math.Clamp(Math.Max(0d, scrollOffset), 0d, Math.Max(0d, (itemCount - 1) * itemExtent));
+            var range = RitsuVirtualRange.Compute(
+                itemCount,
+                (float)clampedScroll,
+                (float)effectiveViewport,
+                (float)itemExtent,
+                spacing: 0f,
+                overscan: overscan);
+            return new(range.StartIndex, range.EndIndexExclusive);
         }
     }
 }
