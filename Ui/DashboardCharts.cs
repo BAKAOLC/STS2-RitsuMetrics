@@ -78,25 +78,37 @@ namespace STS2RitsuMetrics.Ui
                 ClearHover();
         }
 
+        public override void _Ready()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged += QueueRedraw;
+        }
+
+        public override void _ExitTree()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged -= QueueRedraw;
+        }
+
         public override void _Draw()
         {
             if (_data.Length == 0 || Size.X < 120f)
                 return;
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
             var font = DashboardControlTheme.BodyFont;
             var rowHeight = Math.Max(25f, _fontSize + 11f);
             var labelWidth = Math.Clamp(Size.X * 0.34f, 92f, 190f);
             var valueWidth = Math.Clamp(Size.X * 0.18f, 62f, 92f);
             var barX = labelWidth + 8f;
             var barWidth = Math.Max(36f, Size.X - barX - valueWidth - 8f);
-            var textColor = new Color("DCE6F4FF");
-            var secondary = new Color("91A2B8FF");
-            var track = new Color("111A27E8");
+            var textColor = new Color(palette.ChartText);
+            var secondary = new Color(palette.ChartSecondary);
+            var track = new Color(palette.ChartTrack);
+            var hoverColor = new Color(palette.ChartHover);
             for (var index = 0; index < _data.Length; index++)
             {
                 var item = _data[index];
                 var top = index * rowHeight;
                 if (index == _hoverIndex)
-                    DrawRect(new(0f, top + 1f, Size.X, rowHeight - 2f), new("38516C52"));
+                    DrawRect(new(0f, top + 1f, Size.X, rowHeight - 2f), hoverColor);
                 var baseline = top + (rowHeight + font.GetAscent(_fontSize) - font.GetDescent(_fontSize)) / 2f;
                 DrawString(font, new(0f, baseline), Trim(font, item.Label, _fontSize, labelWidth - 4f),
                     HorizontalAlignment.Left, labelWidth - 4f, _fontSize, textColor);
@@ -170,7 +182,7 @@ namespace STS2RitsuMetrics.Ui
             }
             catch
             {
-                return new("56A8E8FF");
+                return new(RitsuMetricsThemeRuntime.CurrentPalette.ChartFallbackAccent);
             }
         }
     }
@@ -222,10 +234,21 @@ namespace STS2RitsuMetrics.Ui
                 ClearHover();
         }
 
+        public override void _Ready()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged += QueueRedraw;
+        }
+
+        public override void _ExitTree()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged -= QueueRedraw;
+        }
+
         public override void _Draw()
         {
             if (_data.Length == 0 || Size.X < 160f || Size.Y < 100f)
                 return;
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
             var font = DashboardControlTheme.BodyFont;
             var chartWidth = Math.Min(Size.X * 0.48f, Size.Y);
             var radius = Math.Max(26f, Math.Min(chartWidth, Size.Y) * 0.32f);
@@ -247,23 +270,25 @@ namespace STS2RitsuMetrics.Ui
             DrawString(font,
                 new(center.X - totalWidth / 2f,
                     center.Y + (font.GetAscent(_fontSize + 2) - font.GetDescent(_fontSize + 2)) / 2f), totalText,
-                HorizontalAlignment.Left, -1f, _fontSize + 2, new Color("F0F4FAFF"));
+                HorizontalAlignment.Left, -1f, _fontSize + 2, new Color(palette.TitleText));
 
             var legendX = chartWidth + 5f;
             var legendWidth = Math.Max(50f, Size.X - legendX);
             var rowHeight = Math.Max(21f, _fontSize + 7f);
             var startY = Math.Max(0f, (Size.Y - _data.Length * rowHeight) / 2f);
+            var hoverColor = new Color(palette.ChartHover);
+            var legendText = new Color(palette.ChartText);
             for (var index = 0; index < _data.Length; index++)
             {
                 var item = _data[index];
                 var y = startY + index * rowHeight;
                 if (index == _hoverIndex)
-                    DrawRect(new(legendX, y + 1f, legendWidth, rowHeight - 2f), new("38516C52"));
+                    DrawRect(new(legendX, y + 1f, legendWidth, rowHeight - 2f), hoverColor);
                 DrawCircle(new(legendX + 5f, y + rowHeight / 2f), 4f, ColorOf(item.Color));
                 var label = $"{item.Label}  {item.Value / _total:P0}";
                 var baseline = y + (rowHeight + font.GetAscent(_fontSize) - font.GetDescent(_fontSize)) / 2f;
                 DrawString(font, new(legendX + 15f, baseline), label, HorizontalAlignment.Left,
-                    legendWidth - 15f, _fontSize, new Color("B7C4D5FF"));
+                    legendWidth - 15f, _fontSize, legendText);
             }
         }
 
@@ -351,7 +376,7 @@ namespace STS2RitsuMetrics.Ui
             }
             catch
             {
-                return new("56A8E8FF");
+                return new(RitsuMetricsThemeRuntime.CurrentPalette.ChartFallbackAccent);
             }
         }
     }
@@ -409,10 +434,21 @@ namespace STS2RitsuMetrics.Ui
                 ClearHover();
         }
 
+        public override void _Ready()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged += QueueRedraw;
+        }
+
+        public override void _ExitTree()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged -= QueueRedraw;
+        }
+
         public override void _Draw()
         {
             if (_data.Length == 0 || Size.X < 120f || Size.Y < 90f)
                 return;
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
             var font = DashboardControlTheme.BodyFont;
             const float left = 42f;
             const float right = 10f;
@@ -420,8 +456,8 @@ namespace STS2RitsuMetrics.Ui
             var bottom = _fontSize + 12f;
             var width = Math.Max(20f, Size.X - left - right);
             var height = Math.Max(20f, Size.Y - top - bottom);
-            var grid = new Color("52627D38");
-            var secondary = new Color("8999AEFF");
+            var grid = new Color(palette.ChartGrid);
+            var secondary = new Color(palette.ChartSecondary);
             for (var step = 0; step <= 4; step++)
             {
                 var y = top + height * step / 4f;
@@ -449,12 +485,12 @@ namespace STS2RitsuMetrics.Ui
             if (_hoverIndex >= 0 && _hoverIndex < points.Length)
             {
                 var selected = points[_hoverIndex];
-                DrawLine(new(selected.X, top), new(selected.X, top + height), new("DCE9F0A8"), 1.5f,
+                DrawLine(new(selected.X, top), new(selected.X, top + height), new(palette.ChartCrosshair), 1.5f,
                     true);
-                DrawCircle(selected, 7f, new("0B111BF2"));
+                DrawCircle(selected, 7f, new(palette.ChartPointHalo));
                 DrawArc(selected, 7f, 0f, MathF.Tau, 24, color, 2.5f, true);
                 DrawCircle(selected, 3.5f, color);
-                DrawSelectionCard(font, color, left, right, top, width, selected.X);
+                DrawSelectionCard(font, color, palette, left, right, top, width, selected.X);
             }
 
             var stride = Math.Max(1, (int)Math.Ceiling(_data.Length / Math.Max(2f, width / 55f)));
@@ -502,6 +538,7 @@ namespace STS2RitsuMetrics.Ui
         private void DrawSelectionCard(
             Font font,
             Color accent,
+            RitsuMetricsUiPalette palette,
             float left,
             float right,
             float top,
@@ -517,17 +554,18 @@ namespace STS2RitsuMetrics.Ui
                 ? Size.X - right - cardWidth
                 : left;
             var card = new Rect2(x, top + 5f, cardWidth, cardHeight);
-            DrawRect(card, new("0A111BEF"));
-            DrawLine(card.Position, new(card.End.X, card.Position.Y), accent with { A = 0.9f }, 2f);
+            DrawRect(card, new(palette.TooltipBg));
+            DrawRect(card, new(palette.TooltipBorder), false, 1f);
+            DrawLine(card.Position, new(card.End.X, card.Position.Y), accent with { A = 0.95f }, 2f);
             var titleSize = Math.Max(10, _fontSize - 1);
             DrawString(font, card.Position + new Vector2(8f, titleSize + 7f), item.Label,
-                HorizontalAlignment.Left, cardWidth - 16f, titleSize, new Color("BBC9DAFF"));
+                HorizontalAlignment.Left, cardWidth - 16f, titleSize, new Color(palette.TooltipTitle));
             var valueY = titleSize * 2f + 12f;
             if (hasDetail)
             {
                 DrawString(font, card.Position + new Vector2(8f, valueY), item.Detail,
                     HorizontalAlignment.Left, cardWidth - 16f, Math.Max(10, _fontSize - 1),
-                    new Color("9DB0C5FF"));
+                    new Color(palette.TooltipMeta));
                 valueY += lineHeight;
             }
 
@@ -535,10 +573,11 @@ namespace STS2RitsuMetrics.Ui
             var share = item.Value / _maximum;
             DrawString(font, card.Position + new Vector2(8f, valueY),
                 $"{ModLocalization.Get("dashboard.tooltip.value", "Value")}: {value}", HorizontalAlignment.Left,
-                cardWidth - 16f, _fontSize, new Color("F1F5FAFF"));
+                cardWidth - 16f, _fontSize, new Color(palette.TooltipText));
             DrawString(font, card.Position + new Vector2(8f, cardHeight - 7f),
                 $"{ModLocalization.Get("dashboard.tooltip.peakShare", "Share of peak")}: {share:P1}",
-                HorizontalAlignment.Left, cardWidth - 16f, Math.Max(10, _fontSize - 1), new Color("9DB0C5FF"));
+                HorizontalAlignment.Left, cardWidth - 16f, Math.Max(10, _fontSize - 1),
+                new Color(palette.TooltipMeta));
         }
 
         private static string Short(decimal value)
@@ -566,7 +605,7 @@ namespace STS2RitsuMetrics.Ui
             }
             catch
             {
-                return new("56A8E8FF");
+                return new(RitsuMetricsThemeRuntime.CurrentPalette.ChartFallbackAccent);
             }
         }
     }

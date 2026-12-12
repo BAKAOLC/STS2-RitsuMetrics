@@ -24,14 +24,18 @@ namespace STS2RitsuMetrics.Ui
         private readonly List<Control> _resizeHandles = [];
         private ColorRect _accent = null!;
         private MarginContainer _body = null!;
+        private Button _closeButton = null!;
+        private Button _collapseButton = null!;
         private DashboardSelection[] _dashboardSelections = [];
         private DashboardDefinition _definition = null!;
         private Vector2 _dragOffset;
         private bool _dragging;
         private Label _error = null!;
+        private TextureRect _gripIcon = null!;
         private HBoxContainer _header = null!;
         private float _headerHeight = DefaultHeaderHeight;
         private DashboardHost _host = null!;
+        private Button _manageButton = null!;
         private float _opacityReveal;
         private StyleBoxFlat? _panelStyle;
         private Dictionary<string, string>? _parametersBeforePreview;
@@ -128,12 +132,19 @@ namespace STS2RitsuMetrics.Ui
         {
             if (!Visible)
                 return;
-            _touchRevealRemaining = Math.Max(0d, _touchRevealRemaining - delta);
-            _pointerExitGraceRemaining = Math.Max(0d, _pointerExitGraceRemaining - delta);
-            UpdatePointerInside();
-            UpdateOpacityTransition(delta);
-            if ((_dragging || _resizeEdge != ResizeEdge.None) &&
-                !Input.IsMouseButtonPressed(MouseButton.Left))
+            var hoverOpacityEnabled = DashboardPresentation.FullOpacityOnHover(_state.Parameters);
+            var interactionActive = _dragging || _resizeEdge != ResizeEdge.None;
+            if (!hoverOpacityEnabled && !interactionActive && _opacityReveal <= 0f)
+                return;
+            if (hoverOpacityEnabled || _opacityReveal > 0f)
+            {
+                _touchRevealRemaining = Math.Max(0d, _touchRevealRemaining - delta);
+                _pointerExitGraceRemaining = Math.Max(0d, _pointerExitGraceRemaining - delta);
+                UpdatePointerInside();
+                UpdateOpacityTransition(delta);
+            }
+
+            if (interactionActive && !Input.IsMouseButtonPressed(MouseButton.Left))
                 FinishPointerInteraction();
         }
 
@@ -328,8 +339,9 @@ namespace STS2RitsuMetrics.Ui
             root.AddChild(_header);
             _accent = new() { CustomMinimumSize = new(4, 0), MouseFilter = MouseFilterEnum.Ignore };
             _header.AddChild(_accent);
-            var grip = DashboardIcons.View(DashboardIcon.DragHandle, 18f, new("A9B9CCFF"));
-            _header.AddChild(grip);
+            _gripIcon = DashboardIcons.View(DashboardIcon.DragHandle, 18f,
+                new(RitsuMetricsThemeRuntime.CurrentPalette.GripTint));
+            _header.AddChild(_gripIcon);
             _title = new()
             {
                 CustomMinimumSize = new(0, TitleSelectorHeight),
@@ -347,13 +359,18 @@ namespace STS2RitsuMetrics.Ui
             _title.ItemSelected += OnDashboardSelected;
             _header.AddChild(_title);
             RebuildDashboardSelector();
-            _header.AddChild(HeaderButton(DashboardIcon.ManageDashboards,
-                ModLocalization.Get("dashboard.manage", "Manage dashboards"), _host.ToggleManager));
-            _header.AddChild(HeaderButton(DashboardIcon.Minimize,
-                ModLocalization.Get("overlay.collapse", "Collapse"),
-                ToggleCollapsed));
-            _header.AddChild(HeaderButton(DashboardIcon.Close, ModLocalization.Get("dialog.close", "Close"),
-                () => _host.CloseWindow(_state.InstanceId), DashboardButtonKind.Danger));
+            _manageButton = HeaderButton(DashboardIcon.ManageDashboards,
+                ModLocalization.Get("dashboard.manage", "Manage dashboards"), _host.ToggleManager);
+            _header.AddChild(_manageButton);
+            _collapseButton = HeaderButton(
+                _state.IsCollapsed ? DashboardIcon.Expand : DashboardIcon.Minimize,
+                ModLocalization.Get(_state.IsCollapsed ? "overlay.expand" : "overlay.collapse",
+                    _state.IsCollapsed ? "Expand" : "Collapse"),
+                ToggleCollapsed);
+            _header.AddChild(_collapseButton);
+            _closeButton = HeaderButton(DashboardIcon.Close, ModLocalization.Get("dialog.close", "Close"),
+                () => _host.CloseWindow(_state.InstanceId), DashboardButtonKind.Danger);
+            _header.AddChild(_closeButton);
 
             _body = new()
             {
@@ -372,7 +389,7 @@ namespace STS2RitsuMetrics.Ui
                 AutowrapMode = TextServer.AutowrapMode.WordSmart,
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Modulate = new("F39AA8FF"),
+                Modulate = new(RitsuMetricsThemeRuntime.CurrentPalette.ErrorText),
             };
             _error.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
             _body.AddChild(_error);
@@ -436,8 +453,10 @@ namespace STS2RitsuMetrics.Ui
 
         private void ApplyStyle()
         {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
             var style = ResolveStyle();
             var density = DashboardPresentation.ControlDensity(_state.Parameters);
+            var radius = palette.CornerRadius;
             if (_panelStyle == null)
             {
                 _panelStyle = new()
@@ -446,18 +465,28 @@ namespace STS2RitsuMetrics.Ui
                     BorderWidthTop = 1,
                     BorderWidthRight = 1,
                     BorderWidthBottom = 1,
-                    CornerRadiusTopLeft = 5,
-                    CornerRadiusTopRight = 5,
-                    CornerRadiusBottomLeft = 5,
-                    CornerRadiusBottomRight = 5,
                     ShadowSize = 5,
                 };
                 AddThemeStyleboxOverride("panel", _panelStyle);
             }
 
+            _panelStyle.CornerRadiusTopLeft = radius;
+            _panelStyle.CornerRadiusTopRight = radius;
+            _panelStyle.CornerRadiusBottomLeft = radius;
+            _panelStyle.CornerRadiusBottomRight = radius;
             _panelStyle.BorderColor = DashboardRendererBase.ColorOf(style.BorderColor) with { A = 0.72f };
-            ApplyOpacityVisuals(DashboardRendererBase.ColorOf(style.BackgroundColor));
+            ApplyOpacityVisuals();
+            _gripIcon.Modulate = new(palette.GripTint);
+            _error.Modulate = new(palette.ErrorText);
             _title.ApplyStyle(style, DashboardControlDensity.Compact);
+            StyleHeaderButton(_manageButton, DashboardButtonKind.Subtle, style);
+            StyleHeaderButton(_collapseButton, DashboardButtonKind.Subtle, style);
+            DashboardIcons.ApplyIconOnly(_collapseButton,
+                _state.IsCollapsed ? DashboardIcon.Expand : DashboardIcon.Minimize, 17);
+            _collapseButton.TooltipText = ModLocalization.Get(
+                _state.IsCollapsed ? "overlay.expand" : "overlay.collapse",
+                _state.IsCollapsed ? "Expand" : "Collapse");
+            StyleHeaderButton(_closeButton, DashboardButtonKind.Danger, style);
             var singleLine = DashboardPresentation.SingleLine(_state.Parameters);
             var titleFontSize = style.FontSize;
             var titleHeight = Math.Max(30f, titleFontSize + 8f);
@@ -474,11 +503,21 @@ namespace STS2RitsuMetrics.Ui
             ApplyButtonStyle(_renderer.View, style, density);
         }
 
+        private DashboardStyleDefinition ResolveBaseStyle()
+        {
+            if (_state.DashboardId.StartsWith("ritsumetrics.", StringComparison.Ordinal))
+                return RitsuMetricsThemeRuntime.CurrentDashboardStyle;
+            return _registry.ResolveStyle(_state.StyleId, _definition.DefaultStyleId);
+        }
+
         private DashboardStyleDefinition ResolveStyle()
         {
+            var steadyBackgroundOpacity = DashboardPresentation.BackgroundOpacity(
+                _state.Parameters,
+                ModData.Settings.OpacityPercent);
             return DashboardPresentation.ResolveStyle(
-                _registry.ResolveStyle(_state.StyleId, _definition.DefaultStyleId), _state.Parameters,
-                ModData.Settings.OpacityPercent, EffectiveBackgroundOpacity());
+                ResolveBaseStyle(), _state.Parameters,
+                ModData.Settings.OpacityPercent, steadyBackgroundOpacity);
         }
 
         private void UpdatePointerInside()
@@ -564,7 +603,7 @@ namespace STS2RitsuMetrics.Ui
 
         private void ApplyOpacityVisuals()
         {
-            var style = _registry.ResolveStyle(_state.StyleId, _definition.DefaultStyleId);
+            var style = ResolveBaseStyle();
             var background = DashboardRendererBase.ColorOf(style.BackgroundColor);
             background.A *= EffectiveBackgroundOpacity();
             ApplyOpacityVisuals(background);
@@ -821,6 +860,10 @@ namespace STS2RitsuMetrics.Ui
                 return;
             switch (input)
             {
+                case InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true, DoubleClick: true }:
+                    _dragging = false;
+                    ToggleCollapsed();
+                    break;
                 case InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } mouse:
                     DetachFromDefaultAnchor();
                     _dragging = true;
@@ -842,6 +885,10 @@ namespace STS2RitsuMetrics.Ui
                 return;
             switch (input)
             {
+                case InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true, DoubleClick: true }:
+                    _dragging = false;
+                    ToggleCollapsed();
+                    break;
                 case InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } mouse:
                     DetachFromDefaultAnchor();
                     _resizeEdge = edge;
@@ -992,6 +1039,14 @@ namespace STS2RitsuMetrics.Ui
             return button;
         }
 
+        private static void StyleHeaderButton(Button button, DashboardButtonKind kind,
+            DashboardStyleDefinition style)
+        {
+            DashboardControlTheme.ApplyIconButton(button, kind, style, compact: true);
+            button.CustomMinimumSize = new(34, 34);
+            button.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        }
+
         private static void ApplyButtonStyle(
             Node node,
             DashboardStyleDefinition style,
@@ -1012,6 +1067,12 @@ namespace STS2RitsuMetrics.Ui
                     case LineEdit lineEdit:
                         DashboardControlTheme.ApplySearch(lineEdit, style, density);
                         lineEdit.AddThemeFontSizeOverride("font_size", style.FontSize);
+                        break;
+                    case ScrollContainer scroll:
+                        DashboardControlTheme.ApplyScrollContainer(scroll);
+                        break;
+                    case HSeparator separator:
+                        DashboardControlTheme.ApplySeparator(separator);
                         break;
                 }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 using Godot;
+using STS2RitsuLib.Ui.Icons;
 
 namespace STS2RitsuMetrics.Ui
 {
@@ -27,23 +28,40 @@ namespace STS2RitsuMetrics.Ui
 
     internal static class DashboardIcons
     {
-        private static readonly Dictionary<(DashboardIcon Icon, int PixelSize), ImageTexture> Textures = [];
-
         internal static void Apply(Button button, DashboardIcon icon, int maximumWidth = 18)
         {
             button.Icon = Texture(icon, maximumWidth);
             button.ExpandIcon = false;
         }
 
-        internal static void ApplyIconOnly(Button button, DashboardIcon icon, int maximumWidth = 18)
+        internal static void ApplyIconOnly(Button button, DashboardIcon icon, int maximumWidth = 18,
+            Color? color = null)
         {
             button.Text = string.Empty;
             button.Icon = null;
             button.ExpandIcon = false;
-            var iconLayer = new DashboardButtonIcon(Texture(icon, maximumWidth * 2), maximumWidth,
-                button.Disabled ? new("718096FF") : Colors.White);
+            foreach (var existing in button.GetChildren().OfType<DashboardButtonIcon>().ToArray())
+            {
+                button.RemoveChild(existing);
+                existing.QueueFree();
+            }
+
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var tint = color ?? (button.Disabled
+                ? new Color(palette.DisabledText)
+                : button.HasThemeColorOverride("font_color")
+                    ? button.GetThemeColor("font_color")
+                    : new Color(palette.PrimaryText));
+            var iconLayer = new DashboardButtonIcon(Texture(icon, maximumWidth * 2), maximumWidth, tint);
             button.AddChild(iconLayer);
             iconLayer.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        }
+
+        internal static void RefreshButtonIcons(Button button, Color normalColor, Color disabledColor)
+        {
+            var tint = button.Disabled ? disabledColor : normalColor;
+            foreach (var icon in button.GetChildren().OfType<DashboardButtonIcon>())
+                icon.SetTint(tint);
         }
 
         internal static TextureRect View(DashboardIcon icon, float size = 18f, Color? color = null)
@@ -55,34 +73,26 @@ namespace STS2RitsuMetrics.Ui
                 ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
                 StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
                 MouseFilter = Control.MouseFilterEnum.Ignore,
-                Modulate = color ?? Colors.White,
+                Modulate = color ?? new Color(RitsuMetricsThemeRuntime.CurrentPalette.PrimaryText),
             };
         }
 
         internal static Texture2D Texture(DashboardIcon icon, int pixelSize = 24)
         {
             pixelSize = Math.Clamp(pixelSize, 8, 96);
-            var key = (icon, pixelSize);
-            if (Textures.TryGetValue(key, out var texture))
-                return texture;
-
-            var image = new Image();
-            var error = image.LoadSvgFromString(Svg(Markup(icon)), pixelSize / 24f);
-            if (error != Error.Ok)
-                throw new InvalidOperationException($"Could not load the embedded '{icon}' SVG icon: {error}.");
-            if (image.GetWidth() != pixelSize || image.GetHeight() != pixelSize)
-                image.Resize(pixelSize, pixelSize, Image.Interpolation.Lanczos);
-
-            texture = ImageTexture.CreateFromImage(image);
-            Textures.Add(key, texture);
-            return texture;
+            return RitsuSvgIconCache.GetOrRender(
+                       $"ritsumetrics.icon.v2.{icon}",
+                       Svg(Markup(icon)),
+                       pixelSize,
+                       pixelSize)
+                   ?? throw new InvalidOperationException($"Could not load the embedded '{icon}' SVG icon.");
         }
 
         private static string Svg(string markup)
         {
             return $"""
                     <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
-                         fill="none" stroke="#f2f6fb" stroke-width="2" stroke-linecap="round"
+                         fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"
                          stroke-linejoin="round">{markup}</svg>
                     """;
         }
@@ -156,7 +166,7 @@ namespace STS2RitsuMetrics.Ui
     {
         private const float MinimumInset = 8f;
         private readonly float _maximumSize;
-        private readonly Color _modulate;
+        private Color _modulate;
         private readonly Texture2D _texture;
 
         internal DashboardButtonIcon(Texture2D texture, float maximumSize, Color modulate)
@@ -166,6 +176,14 @@ namespace STS2RitsuMetrics.Ui
             _modulate = modulate;
             MouseFilter = MouseFilterEnum.Ignore;
             Resized += QueueRedraw;
+        }
+
+        internal void SetTint(Color modulate)
+        {
+            if (_modulate == modulate)
+                return;
+            _modulate = modulate;
+            QueueRedraw();
         }
 
         public override void _Draw()

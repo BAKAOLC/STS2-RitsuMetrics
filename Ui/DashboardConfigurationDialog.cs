@@ -19,10 +19,11 @@ namespace STS2RitsuMetrics.Ui
     internal sealed partial class DashboardConfigurationDialog : Control
     {
         private readonly DashboardPercentageSlider _backgroundOpacity;
-
+        private readonly Button _cancel;
         private readonly DashboardDropdown _dashboard;
-
+        private readonly Button _defaults;
         private readonly Label _description;
+        private readonly List<Label> _fieldLabels = [];
         private readonly DashboardDropdown _fontSize;
 
         private readonly string[] _fontSizes =
@@ -41,7 +42,10 @@ namespace STS2RitsuMetrics.Ui
 
         private readonly DashboardDropdown _metric;
         private readonly Control _metricField;
+        private readonly PanelContainer _panel;
         private readonly DashboardDropdown _scope;
+        private readonly ColorRect _scrim;
+        private readonly HSeparator _separator;
         private readonly Button _submit;
         private readonly Control _summonField;
 
@@ -72,15 +76,15 @@ namespace STS2RitsuMetrics.Ui
             ZIndex = 400;
             Hide();
 
-            var scrim = new ColorRect
+            _scrim = new()
             {
                 LayoutMode = 1,
                 AnchorsPreset = (int)LayoutPreset.FullRect,
-                Color = new("03070DCC"),
+                Color = new(RitsuMetricsThemeRuntime.CurrentPalette.DialogScrim),
                 MouseFilter = MouseFilterEnum.Stop,
             };
-            scrim.GuiInput += OnScrimInput;
-            AddChild(scrim);
+            _scrim.GuiInput += OnScrimInput;
+            AddChild(_scrim);
 
             var center = new CenterContainer
             {
@@ -89,21 +93,22 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             AddChild(center);
-            var panel = new PanelContainer
+            _panel = new()
             {
                 CustomMinimumSize = new(640f, 520f),
                 MouseFilter = MouseFilterEnum.Stop,
             };
-            panel.AddThemeStyleboxOverride("panel", DashboardControlTheme.DialogStyle());
-            center.AddChild(panel);
+            _panel.AddThemeStyleboxOverride("panel", DashboardControlTheme.DialogStyle());
+            center.AddChild(_panel);
             var content = new VBoxContainer();
             content.AddThemeConstantOverride("separation", 10);
-            panel.AddChild(content);
+            _panel.AddChild(content);
 
             _title = new();
             DashboardControlTheme.ApplyDialogTitle(_title);
             content.AddChild(_title);
-            content.AddChild(DashboardControlTheme.Separator());
+            _separator = DashboardControlTheme.Separator();
+            content.AddChild(_separator);
 
             _dashboard = AddField(content, ModLocalization.Get("dashboard.content", "Content"), out _);
             _dashboard.ItemSelected += _ => UpdateSelectedDashboard();
@@ -153,32 +158,55 @@ namespace STS2RitsuMetrics.Ui
             };
             _linkedAttribution = AddToggleFieldCell(fields,
                 ModLocalization.Get("settings.attributeTriggeredEffects", "Synergy display"), out _);
-            _linkedAttribution.Toggled += enabled => _linkedAttribution.Text = ModLocalization.Get(
-                enabled ? "attribution.linked" : "attribution.direct", enabled ? "Synergy" : "Direct");
+            _linkedAttribution.Toggled += UpdateLinkedAttributionVisual;
 
             var actions = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.End };
             actions.AddThemeConstantOverride("separation", 10);
             content.AddChild(actions);
-            var defaults = new Button
+            _defaults = new()
             {
                 Text = ModLocalization.Get("dashboard.restoreDefaults", "Restore defaults"),
                 CustomMinimumSize = new(130f, 44f),
             };
-            DashboardControlTheme.ApplyButton(defaults, DashboardButtonKind.Subtle);
-            defaults.Pressed += RestoreDefaults;
-            actions.AddChild(defaults);
-            var cancel = new Button
+            DashboardControlTheme.ApplyButton(_defaults, DashboardButtonKind.Subtle);
+            _defaults.Pressed += RestoreDefaults;
+            actions.AddChild(_defaults);
+            _cancel = new()
             {
                 Text = ModLocalization.Get("dashboard.cancelEdit", "Cancel"),
                 CustomMinimumSize = new(110f, 44f),
             };
-            DashboardControlTheme.ApplyButton(cancel);
-            cancel.Pressed += Dismiss;
-            actions.AddChild(cancel);
+            DashboardControlTheme.ApplyButton(_cancel);
+            _cancel.Pressed += Dismiss;
+            actions.AddChild(_cancel);
             _submit = new() { CustomMinimumSize = new(150f, 44f) };
             DashboardControlTheme.ApplyButton(_submit, DashboardButtonKind.Primary);
             _submit.Pressed += Submit;
             actions.AddChild(_submit);
+        }
+
+        internal void RefreshTheme()
+        {
+            _scrim.Color = new(RitsuMetricsThemeRuntime.CurrentPalette.DialogScrim);
+            _panel.AddThemeStyleboxOverride("panel", DashboardControlTheme.DialogStyle());
+            DashboardControlTheme.ApplyDialogTitle(_title);
+            DashboardControlTheme.ApplySeparator(_separator);
+            DashboardControlTheme.ApplySecondaryText(_description);
+            foreach (var label in _fieldLabels)
+                DashboardControlTheme.ApplyFieldLabel(label);
+            _dashboard.ApplyStyle();
+            _metric.ApplyStyle(density: DashboardControlDensity.Compact);
+            _scope.ApplyStyle(density: DashboardControlDensity.Compact);
+            _fontSize.ApplyStyle(density: DashboardControlDensity.Compact);
+            _layout.ApplyStyle(density: DashboardControlDensity.Compact);
+            _summons.ApplyStyle(density: DashboardControlDensity.Compact);
+            _windowOpacity.RefreshTheme();
+            _backgroundOpacity.RefreshTheme();
+            UpdateFullOpacityOnHoverText(_fullOpacityOnHover.ButtonPressed);
+            UpdateLinkedAttributionVisual(_linkedAttribution.ButtonPressed);
+            DashboardControlTheme.ApplyButton(_defaults, DashboardButtonKind.Subtle);
+            DashboardControlTheme.ApplyButton(_cancel);
+            DashboardControlTheme.ApplyButton(_submit, DashboardButtonKind.Primary);
         }
 
         internal void Initialize(
@@ -368,10 +396,11 @@ namespace STS2RitsuMetrics.Ui
             AcceptEvent();
         }
 
-        private static DashboardDropdown AddField(VBoxContainer root, string text, out Label label)
+        private DashboardDropdown AddField(VBoxContainer root, string text, out Label label)
         {
             label = new() { Text = text };
             DashboardControlTheme.ApplyFieldLabel(label);
+            _fieldLabels.Add(label);
             root.AddChild(label);
             var option = new DashboardDropdown { SizeFlagsHorizontal = SizeFlags.ExpandFill };
             option.ApplyStyle();
@@ -379,7 +408,7 @@ namespace STS2RitsuMetrics.Ui
             return option;
         }
 
-        private static DashboardDropdown AddFieldCell(GridContainer root, string text, out Control field)
+        private DashboardDropdown AddFieldCell(GridContainer root, string text, out Control field)
         {
             var container = new VBoxContainer
             {
@@ -389,6 +418,7 @@ namespace STS2RitsuMetrics.Ui
             container.AddThemeConstantOverride("separation", 3);
             var label = new Label { Text = text };
             DashboardControlTheme.ApplyFieldLabel(label);
+            _fieldLabels.Add(label);
             container.AddChild(label);
             var option = new DashboardDropdown { SizeFlagsHorizontal = SizeFlags.ExpandFill };
             option.ApplyStyle(density: DashboardControlDensity.Compact);
@@ -398,7 +428,7 @@ namespace STS2RitsuMetrics.Ui
             return option;
         }
 
-        private static DashboardPercentageSlider AddSliderFieldCell(
+        private DashboardPercentageSlider AddSliderFieldCell(
             GridContainer root,
             string text,
             out Control field)
@@ -411,6 +441,7 @@ namespace STS2RitsuMetrics.Ui
             container.AddThemeConstantOverride("separation", 3);
             var label = new Label { Text = text };
             DashboardControlTheme.ApplyFieldLabel(label);
+            _fieldLabels.Add(label);
             container.AddChild(label);
             var slider = new DashboardPercentageSlider();
             container.AddChild(slider);
@@ -419,7 +450,7 @@ namespace STS2RitsuMetrics.Ui
             return slider;
         }
 
-        private static Button AddToggleFieldCell(GridContainer root, string text, out Control field)
+        private Button AddToggleFieldCell(GridContainer root, string text, out Control field)
         {
             var container = new VBoxContainer
             {
@@ -429,6 +460,7 @@ namespace STS2RitsuMetrics.Ui
             container.AddThemeConstantOverride("separation", 3);
             var label = new Label { Text = text };
             DashboardControlTheme.ApplyFieldLabel(label);
+            _fieldLabels.Add(label);
             container.AddChild(label);
             var toggle = new Button
             {
@@ -486,7 +518,7 @@ namespace STS2RitsuMetrics.Ui
             _scope.Select(0);
             var dashboardId = Selected(_dashboard, _dashboardIds);
             var definition = _registry.Definitions.FirstOrDefault(item => item.Id == dashboardId);
-            var styleId = _editingStyleId ?? definition?.DefaultStyleId ?? "ritsumetrics.compact";
+            var styleId = _editingStyleId ?? definition?.DefaultStyleId ?? RitsuMetricsThemeRuntime.DefaultThemeId;
             var fontSize = _registry.ResolveStyle(styleId, definition?.DefaultStyleId).FontSize
                 .ToString(CultureInfo.InvariantCulture);
             Select(_fontSize, _fontSizes, fontSize);
@@ -497,9 +529,7 @@ namespace STS2RitsuMetrics.Ui
             _backgroundOpacity.SetValue(ModData.Settings.OpacityPercent);
             SetFullOpacityOnHover(true);
             _linkedAttribution.ButtonPressed = ModData.Settings.AttributeTriggeredEffects;
-            _linkedAttribution.Text =
-                ModLocalization.Get(_linkedAttribution.ButtonPressed ? "attribution.linked" : "attribution.direct",
-                    "Direct");
+            UpdateLinkedAttributionVisual(_linkedAttribution.ButtonPressed);
             PreviewOpacity();
         }
 
@@ -516,6 +546,17 @@ namespace STS2RitsuMetrics.Ui
                 : ModLocalization.Get("dashboard.disabled", "Disabled");
             _fullOpacityOnHover.TooltipText = ModLocalization.Get("dashboard.fullOpacityOnHover.description",
                 "Uses the configured opacity while idle and restores full opacity while the pointer is over this dashboard.");
+            DashboardControlTheme.ApplyButton(_fullOpacityOnHover,
+                enabled ? DashboardButtonKind.Primary : DashboardButtonKind.Subtle);
+        }
+
+        private void UpdateLinkedAttributionVisual(bool enabled)
+        {
+            _linkedAttribution.Text = ModLocalization.Get(
+                enabled ? "attribution.linked" : "attribution.direct",
+                enabled ? "Synergy" : "Direct");
+            DashboardControlTheme.ApplyButton(_linkedAttribution,
+                enabled ? DashboardButtonKind.Primary : DashboardButtonKind.Subtle);
         }
     }
 }

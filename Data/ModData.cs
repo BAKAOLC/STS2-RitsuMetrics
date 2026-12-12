@@ -11,6 +11,7 @@ using STS2RitsuLib.Utils.Persistence;
 using STS2RitsuMetrics.Api;
 using STS2RitsuMetrics.Core;
 using STS2RitsuMetrics.Data.Models;
+using STS2RitsuMetrics.Ui;
 
 namespace STS2RitsuMetrics.Data
 {
@@ -484,6 +485,13 @@ namespace STS2RitsuMetrics.Data
                 {
                     window.DashboardId = BuiltInDashboardIds.DamageContribution;
                     window.Parameters.Remove(DashboardParameterIds.MetricId);
+                }
+
+                if (settings.DataVersion < 5)
+                {
+                    settings.ThemeId = RitsuMetricsThemeRuntime.MigrateLegacyStyleId(settings.ThemeId);
+                    foreach (var window in settings.DashboardWindows)
+                        window.StyleId = RitsuMetricsThemeRuntime.MigrateWindowStyleId(window.StyleId);
                 }
 
                 settings.DataVersion = ModSettings.CurrentDataVersion;

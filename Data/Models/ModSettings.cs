@@ -7,7 +7,7 @@ namespace STS2RitsuMetrics.Data.Models
 {
     public sealed class ModSettings
     {
-        public const int CurrentDataVersion = 4;
+        public const int CurrentDataVersion = 5;
         public const float MinimumScale = 0.65f;
         public const float MaximumScale = 1.75f;
         public const float MinimumOpacity = 0.35f;
@@ -25,6 +25,7 @@ namespace STS2RitsuMetrics.Data.Models
         public bool ShowPercentages { get; set; } = true;
         public bool AttributeTriggeredEffects { get; set; }
         public bool ShowGameOverOverviewButton { get; set; } = true;
+        public string ThemeId { get; set; } = "ritsumetrics";
         public string DefaultDashboardLayout { get; set; } = DashboardParameterValues.SingleLine;
         public int ScalePercent { get; set; } = 100;
         public int WindowOpacityPercent { get; set; } = 100;
@@ -64,7 +65,7 @@ namespace STS2RitsuMetrics.Data.Models
         public string InstanceId { get; set; } = Guid.NewGuid().ToString("N");
         public string DashboardId { get; set; } = BuiltInDashboardIds.Meter;
         public DashboardDataScope Scope { get; set; } = DashboardDataScope.CurrentCombat;
-        public string StyleId { get; set; } = "ritsumetrics.compact";
+        public string StyleId { get; set; } = "ritsumetrics";
         public float PositionX { get; set; }
         public float PositionY { get; set; } = 92f;
         public float Width { get; set; } = 400f;

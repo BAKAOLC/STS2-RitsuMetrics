@@ -105,6 +105,23 @@ namespace STS2RitsuMetrics.Ui
             Callable.From(UpdateContentGutter).CallDeferred();
         }
 
+        public override void _Ready()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged += OnThemeChanged;
+            DashboardControlTheme.ApplyScrollContainer(this);
+        }
+
+        public override void _ExitTree()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged -= OnThemeChanged;
+        }
+
+        private void OnThemeChanged()
+        {
+            if (IsInsideTree())
+                DashboardControlTheme.ApplyScrollContainer(this);
+        }
+
         public static int DefaultContentGutter => 13;
 
         public int ContentGutter

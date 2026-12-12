@@ -12,6 +12,7 @@ namespace STS2RitsuMetrics.Localization
         private static readonly LocalizationLanguageState LanguageState = new();
 
         internal static I18N Instance => InstanceFactory.Value;
+        internal static string CurrentLanguage => I18N.ResolveCurrentLanguageCode();
         private static event Action? ChangedHandlers;
 
         internal static event Action? Changed

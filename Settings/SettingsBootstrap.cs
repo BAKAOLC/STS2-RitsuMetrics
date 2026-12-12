@@ -2,6 +2,7 @@
 
 using STS2RitsuLib;
 using STS2RitsuLib.Settings;
+using STS2RitsuLib.Ui.Toast;
 using STS2RitsuMetrics.Api;
 using STS2RitsuMetrics.Core;
 using STS2RitsuMetrics.Data;
@@ -22,6 +23,11 @@ namespace STS2RitsuMetrics.Settings
 
             var toggleKeyBinding = Binding(settings => settings.ToggleKey,
                 (settings, value) => settings.ToggleKey = value);
+            var themeChoices = RitsuMetricsThemeRuntime.GetSelectableThemeOptions()
+                .Select(option => new ModSettingsChoiceOption<string>(
+                    option.Id,
+                    ModSettingsText.Literal(option.DisplayName)))
+                .ToArray();
 
             RitsuLibFramework.RegisterModSettings(ModConstants.ModId, page => page
                 .WithModDisplayName(T("mod.name", "RitsuMetrics"))
@@ -29,6 +35,19 @@ namespace STS2RitsuMetrics.Settings
                 .WithDescription(T("settings.description", "Configure the read-only analytics overlay."))
                 .AddSection("display", section => section
                     .WithTitle(T("settings.display", "Display"))
+                    .AddChoice("theme_id",
+                        T("settings.theme", "Interface theme"),
+                        Binding(settings => RitsuMetricsThemeRuntime.MigrateLegacyStyleId(settings.ThemeId),
+                            (settings, value) =>
+                            {
+                                var normalized = RitsuMetricsThemeRuntime.MigrateLegacyStyleId(value);
+                                settings.ThemeId = normalized;
+                                RitsuMetricsThemeRuntime.ApplyThemeId(normalized);
+                            }),
+                        themeChoices,
+                        T("settings.theme.description",
+                            "Select a dedicated palette, follow the global RitsuLib shell theme, or pick any installed shell theme."),
+                        ModSettingsChoicePresentation.Dropdown)
                     .AddToggle("overlay_enabled", T("settings.overlayEnabled", "Show analytics overlay"),
                         Binding(settings => settings.OverlayEnabled,
                             (settings, value) => settings.OverlayEnabled = value),
@@ -145,9 +164,21 @@ namespace STS2RitsuMetrics.Settings
                 Query = new() { IncludeEvents = true, Limit = 5000 },
             });
             if (result.Success)
+            {
                 Main.Logger.Info($"Exported analytics history to {result.Path}");
+                RitsuToastService.ShowInfo(
+                    ModLocalization.Format("analysis.exported", "Exported {0} combat(s) to {1}",
+                        result.CombatCount, result.Path),
+                    ModLocalization.Get("mod.name", "RitsuMetrics"));
+            }
             else
+            {
                 Main.Logger.Error($"Analytics history export failed: {result.Error}");
+                RitsuToastService.ShowWarning(
+                    ModLocalization.Format("overlay.exportFailed", "Export failed: {0}",
+                        result.Error ?? string.Empty),
+                    ModLocalization.Get("mod.name", "RitsuMetrics"));
+            }
         }
 
         private static void ClearHistory()

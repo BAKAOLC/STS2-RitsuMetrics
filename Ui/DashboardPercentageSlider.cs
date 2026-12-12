@@ -7,10 +7,10 @@ namespace STS2RitsuMetrics.Ui
 {
     public sealed partial class DashboardPercentageSlider : HBoxContainer
     {
-        private static ImageTexture? _grabber;
-        private static ImageTexture? _grabberHighlight;
+        private static readonly Dictionary<(string Fill, string Border), ImageTexture> GrabberCache = [];
         private readonly HSlider _slider;
         private readonly Label _valueLabel;
+        private readonly PanelContainer _valuePanel;
         private bool _suppressChanges;
 
         public DashboardPercentageSlider()
@@ -30,25 +30,11 @@ namespace STS2RitsuMetrics.Ui
                 SizeFlagsVertical = SizeFlags.ShrinkCenter,
                 FocusMode = FocusModeEnum.All,
             };
-            ApplySliderStyle(_slider);
             _slider.ValueChanged += OnValueChanged;
             _slider.DragEnded += _ => _slider.ReleaseFocus();
             AddChild(_slider);
 
-            var valuePanel = new PanelContainer { CustomMinimumSize = new(62f, 40f) };
-            valuePanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-            {
-                BgColor = new("101A27F5"),
-                BorderColor = new("38516CE8"),
-                BorderWidthLeft = 1,
-                BorderWidthTop = 1,
-                BorderWidthRight = 1,
-                BorderWidthBottom = 1,
-                CornerRadiusTopLeft = 5,
-                CornerRadiusTopRight = 5,
-                CornerRadiusBottomLeft = 5,
-                CornerRadiusBottomRight = 5,
-            });
+            _valuePanel = new() { CustomMinimumSize = new(62f, 40f) };
             _valueLabel = new()
             {
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -56,15 +42,47 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             _valueLabel.AddThemeFontSizeOverride("font_size", DashboardControlTheme.SecondaryFontSize);
-            _valueLabel.AddThemeColorOverride("font_color", new("DCE8F5FF"));
-            valuePanel.AddChild(_valueLabel);
-            AddChild(valuePanel);
+            _valuePanel.AddChild(_valueLabel);
+            AddChild(_valuePanel);
+            RefreshTheme();
             RefreshValueLabel();
         }
 
         public int Value => (int)Math.Round(_slider.Value, MidpointRounding.AwayFromZero);
 
         public event Action<int>? ValueChanged;
+
+        public override void _Ready()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged += OnThemeChanged;
+            RefreshTheme();
+        }
+
+        public override void _ExitTree()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged -= OnThemeChanged;
+        }
+
+        public void RefreshTheme()
+        {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var radius = palette.CornerRadius;
+            ApplySliderStyle(_slider, palette);
+            _valuePanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = new(palette.SliderValueBg),
+                BorderColor = new(palette.SliderValueBorder),
+                BorderWidthLeft = 1,
+                BorderWidthTop = 1,
+                BorderWidthRight = 1,
+                BorderWidthBottom = 1,
+                CornerRadiusTopLeft = radius,
+                CornerRadiusTopRight = radius,
+                CornerRadiusBottomLeft = radius,
+                CornerRadiusBottomRight = radius,
+            });
+            _valueLabel.AddThemeColorOverride("font_color", new(palette.SliderValueText));
+        }
 
         public void Configure(int minimum, int maximum, int step)
         {
@@ -82,6 +100,12 @@ namespace STS2RitsuMetrics.Ui
             RefreshValueLabel();
         }
 
+        private void OnThemeChanged()
+        {
+            if (IsInsideTree())
+                RefreshTheme();
+        }
+
         private void OnValueChanged(double _)
         {
             RefreshValueLabel();
@@ -94,16 +118,18 @@ namespace STS2RitsuMetrics.Ui
             _valueLabel.Text = Value.ToString(CultureInfo.CurrentCulture) + "%";
         }
 
-        private static void ApplySliderStyle(HSlider slider)
+        private static void ApplySliderStyle(HSlider slider, RitsuMetricsUiPalette palette)
         {
-            slider.AddThemeStyleboxOverride("slider", Track("142131F2", "334B65E8"));
-            slider.AddThemeStyleboxOverride("grabber_area", Track("245A7DF5", "4B9BCCF2"));
-            slider.AddThemeStyleboxOverride("grabber_area_highlight", Track("2E7099FA", "74C8F2FF"));
-            slider.AddThemeStyleboxOverride("focus", Track("152A3DF2", "72BCE8FF", 2));
-            slider.AddThemeIconOverride("grabber", _grabber ??= MakeGrabber("75BDE7FF", "D8F1FFFF"));
-            slider.AddThemeIconOverride("grabber_highlight",
-                _grabberHighlight ??= MakeGrabber("8AD4F4FF", "FFFFFFFF"));
-            slider.AddThemeIconOverride("grabber_disabled", _grabber);
+            slider.AddThemeStyleboxOverride("slider", Track(palette.SliderTrackBg, palette.SliderTrackBorder));
+            slider.AddThemeStyleboxOverride("grabber_area", Track(palette.SliderFillBg, palette.SliderFillBorder));
+            slider.AddThemeStyleboxOverride("grabber_area_highlight",
+                Track(palette.SliderFillHoverBg, palette.SliderFillHoverBorder));
+            slider.AddThemeStyleboxOverride("focus", Track(palette.SliderFocusBg, palette.SliderFocusBorder, 2));
+            var grabber = GetOrMakeGrabber(palette.SliderGrabberFill, palette.SliderGrabberBorder);
+            var grabberHighlight = GetOrMakeGrabber(palette.SliderGrabberHoverFill, palette.SliderGrabberHoverBorder);
+            slider.AddThemeIconOverride("grabber", grabber);
+            slider.AddThemeIconOverride("grabber_highlight", grabberHighlight);
+            slider.AddThemeIconOverride("grabber_disabled", grabber);
         }
 
         private static StyleBoxFlat Track(string background, string border, int borderWidth = 1)
@@ -125,6 +151,16 @@ namespace STS2RitsuMetrics.Ui
                 ContentMarginRight = 8f,
                 ContentMarginBottom = 8f,
             };
+        }
+
+        private static ImageTexture GetOrMakeGrabber(string fillValue, string borderValue)
+        {
+            var key = (fillValue, borderValue);
+            if (GrabberCache.TryGetValue(key, out var cached))
+                return cached;
+            var created = MakeGrabber(fillValue, borderValue);
+            GrabberCache[key] = created;
+            return created;
         }
 
         private static ImageTexture MakeGrabber(string fillValue, string borderValue)

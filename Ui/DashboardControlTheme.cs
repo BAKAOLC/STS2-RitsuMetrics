@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
 using Godot;
-using STS2RitsuLib.Ui.Shell.Theme;
 using STS2RitsuMetrics.Api;
 
 namespace STS2RitsuMetrics.Ui
@@ -34,9 +33,9 @@ namespace STS2RitsuMetrics.Ui
         public static float StandardControlHeight => 46f;
         public static float TouchControlHeight => 44f;
         public static float ScrollBarThickness => 9f;
-        public static Font BodyFont => RitsuShellTheme.Current.Font.Body;
-        public static Font EmphasisFont => RitsuShellTheme.Current.Font.BodyBold;
-        public static Font ButtonFont => RitsuShellTheme.Current.Font.Button;
+        public static Font BodyFont => RitsuMetricsThemeRuntime.Current.Font.Body;
+        public static Font EmphasisFont => RitsuMetricsThemeRuntime.Current.Font.BodyBold;
+        public static Font ButtonFont => RitsuMetricsThemeRuntime.Current.Font.Button;
 
         public static bool IsStyled(Control control)
         {
@@ -45,6 +44,7 @@ namespace STS2RitsuMetrics.Ui
 
         public static Theme CreateTypographyTheme()
         {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
             var theme = new Theme
             {
                 DefaultFont = BodyFont,
@@ -67,11 +67,13 @@ namespace STS2RitsuMetrics.Ui
             theme.SetFontSize("font_size", "CheckButton", BodyFontSize + 1);
             theme.SetFontSize("font_size", "CheckBox", BodyFontSize + 1);
             theme.SetFontSize("font_size", "MenuButton", BodyFontSize + 1);
-            theme.SetFontSize("font_size", "TooltipLabel", BodyFontSize);
+            theme.SetFontSize("font_size", "TooltipLabel", CaptionFontSize);
             theme.SetFontSize("normal_font_size", "RichTextLabel", BodyFontSize);
             theme.SetFontSize("bold_font_size", "RichTextLabel", BodyFontSize);
-            theme.SetColor("font_color", "TooltipLabel", new("E7EFF9FF"));
-            theme.SetStylebox("panel", "TooltipPanel", Box("0A111BFC", "587594F4", 1));
+            theme.SetColor("font_color", "Label", new(palette.PrimaryText));
+            theme.SetColor("default_color", "RichTextLabel", new(palette.PrimaryText));
+            theme.SetColor("font_color", "TooltipLabel", new(palette.TooltipText));
+            theme.SetStylebox("panel", "TooltipPanel", TooltipStyle());
             return theme;
         }
 
@@ -93,29 +95,43 @@ namespace STS2RitsuMetrics.Ui
             button.IconAlignment = HorizontalAlignment.Right;
             button.Icon = DashboardIcons.Texture(DashboardIcon.Collapse, 16);
             button.ExpandIcon = false;
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var activeStyle = dashboardStyle ?? RitsuMetricsThemeRuntime.CurrentDashboardStyle;
+            var radius = palette.CornerRadius;
+            var normalFg = Color(activeStyle.TextColor, palette.PrimaryText);
+            var hoverFg = new Color(palette.SelectorHoverText);
+            var pressedFg = new Color(palette.SelectorPressedText);
+            var disabledFg = new Color(palette.DisabledText);
             button.AddThemeFontSizeOverride("font_size", compact ? SecondaryFontSize : BodyFontSize + 1);
-            button.AddThemeColorOverride("font_color", Color(dashboardStyle?.TextColor, "DCE6F4FF"));
-            button.AddThemeColorOverride("font_hover_color", new("F4F8FDFF"));
-            button.AddThemeColorOverride("font_pressed_color", new("FFFFFFFF"));
-            button.AddThemeColorOverride("font_focus_color", new("FFFFFFFF"));
-            button.AddThemeColorOverride("font_disabled_color", new("718096FF"));
-            button.AddThemeStyleboxOverride("normal", Box(dashboardStyle?.TrackColor ?? "121C2AF4",
-                dashboardStyle?.BorderColor ?? "344A64E8", 1));
-            button.AddThemeStyleboxOverride("hover", Box("19283AF8", "5A82ACEF", 1));
-            button.AddThemeStyleboxOverride("pressed", Box("20334AFB", "75A9D8FF", 1));
-            button.AddThemeStyleboxOverride("focus", Box("17283CF0", "5FB2EEFF", 2));
-            button.AddThemeStyleboxOverride("disabled", Box("0C121BDC", "283647B8", 1));
+            button.AddThemeColorOverride("font_color", normalFg);
+            button.AddThemeColorOverride("font_hover_color", hoverFg);
+            button.AddThemeColorOverride("font_pressed_color", pressedFg);
+            button.AddThemeColorOverride("font_focus_color", pressedFg);
+            button.AddThemeColorOverride("font_disabled_color", disabledFg);
+            button.AddThemeColorOverride("icon_normal_color", normalFg);
+            button.AddThemeColorOverride("icon_hover_color", hoverFg);
+            button.AddThemeColorOverride("icon_pressed_color", pressedFg);
+            button.AddThemeColorOverride("icon_focus_color", pressedFg);
+            button.AddThemeColorOverride("icon_disabled_color", disabledFg);
+            button.AddThemeStyleboxOverride("normal", Box(activeStyle.TrackColor, activeStyle.BorderColor, 1, radius));
+            button.AddThemeStyleboxOverride("hover", Box(palette.SelectorHoverBg, palette.SelectorHoverBorder, 1, radius));
+            button.AddThemeStyleboxOverride("pressed", Box(palette.SelectorPressedBg, palette.SelectorPressedBorder, 1, radius));
+            button.AddThemeStyleboxOverride("focus", Box(palette.SelectorFocusBg, palette.SelectorFocusBorder, 2, radius));
+            button.AddThemeStyleboxOverride("disabled", Box(palette.SelectorDisabledBg, palette.SelectorDisabledBorder, 1, radius));
         }
 
         public static void ApplySelectionPopup(PanelContainer popup,
             DashboardStyleDefinition? dashboardStyle = null)
         {
-            var panel = Box(dashboardStyle?.BackgroundColor ?? "0B111BFC",
-                dashboardStyle?.BorderColor ?? "4B6686F4", 1, 7);
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var panel = Box(palette.DialogBg, dashboardStyle?.BorderColor ?? palette.PanelBorder, 1,
+                Math.Max(6, palette.CornerRadius + 1));
             panel.ContentMarginLeft = 0f;
             panel.ContentMarginTop = 0f;
             panel.ContentMarginRight = 0f;
             panel.ContentMarginBottom = 0f;
+            panel.ShadowColor = new(0f, 0f, 0f, palette.IsLight ? 0.28f : 0.65f);
+            panel.ShadowSize = 10;
             popup.AddThemeStyleboxOverride("panel", panel);
         }
 
@@ -139,14 +155,16 @@ namespace STS2RitsuMetrics.Ui
             var height = compact ? CompactControlHeight : TouchControlHeight;
             search.CustomMinimumSize = new(search.CustomMinimumSize.X,
                 Math.Max(height, search.CustomMinimumSize.Y));
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var activeStyle = dashboardStyle ?? RitsuMetricsThemeRuntime.CurrentDashboardStyle;
+            var radius = palette.CornerRadius;
             search.AddThemeFontSizeOverride("font_size", compact ? SecondaryFontSize : BodyFontSize);
-            search.AddThemeColorOverride("font_color", Color(dashboardStyle?.TextColor, "DCE6F4FF"));
-            search.AddThemeColorOverride("font_placeholder_color", new("71849CFF"));
-            search.AddThemeColorOverride("caret_color", new("6BC0F1FF"));
-            search.AddThemeColorOverride("selection_color", new("315F82D9"));
-            search.AddThemeStyleboxOverride("normal", Box(dashboardStyle?.TrackColor ?? "0D1622F4",
-                dashboardStyle?.BorderColor ?? "2D4056E8", 1));
-            search.AddThemeStyleboxOverride("focus", Box("101D2CF8", "5FADE5FF", 2));
+            search.AddThemeColorOverride("font_color", Color(activeStyle.TextColor, palette.PrimaryText));
+            search.AddThemeColorOverride("font_placeholder_color", new(palette.SearchPlaceholder));
+            search.AddThemeColorOverride("caret_color", new(palette.SearchCaret));
+            search.AddThemeColorOverride("selection_color", new(palette.SearchSelection));
+            search.AddThemeStyleboxOverride("normal", Box(activeStyle.TrackColor, activeStyle.BorderColor, 1, radius));
+            search.AddThemeStyleboxOverride("focus", Box(palette.SearchFocusBg, palette.SearchFocusBorder, 2, radius));
         }
 
         public static void ApplyButton(Button button, DashboardButtonKind kind = DashboardButtonKind.Standard,
@@ -166,17 +184,28 @@ namespace STS2RitsuMetrics.Ui
             button.CustomMinimumSize = new(button.CustomMinimumSize.X,
                 Math.Max(minimumHeight, button.CustomMinimumSize.Y));
             button.AddThemeFontSizeOverride("font_size", compact ? BodyFontSize : BodyFontSize + 1);
-            var colors = ColorsFor(kind, dashboardStyle);
-            button.AddThemeColorOverride("font_color", new(colors.Text));
-            button.AddThemeColorOverride("font_hover_color", Colors.White);
-            button.AddThemeColorOverride("font_pressed_color", Colors.White);
-            button.AddThemeColorOverride("font_focus_color", Colors.White);
-            button.AddThemeColorOverride("font_disabled_color", new("718096FF"));
-            button.AddThemeStyleboxOverride("normal", Box(colors.Normal, colors.Border, 1));
-            button.AddThemeStyleboxOverride("hover", Box(colors.Hover, colors.HoverBorder, 1));
-            button.AddThemeStyleboxOverride("pressed", Box(colors.Pressed, colors.HoverBorder, 1));
-            button.AddThemeStyleboxOverride("focus", Box(colors.Hover, "76BDEBFF", 2));
-            button.AddThemeStyleboxOverride("disabled", Box("0B1119C8", "283545A0", 1));
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var radius = palette.CornerRadius;
+            var colors = ColorsFor(kind, dashboardStyle, palette);
+            var normalFg = new Color(colors.Text);
+            var hoverFg = new Color(colors.HoverText);
+            var disabledFg = new Color(palette.DisabledText);
+            button.AddThemeColorOverride("font_color", normalFg);
+            button.AddThemeColorOverride("font_hover_color", hoverFg);
+            button.AddThemeColorOverride("font_pressed_color", hoverFg);
+            button.AddThemeColorOverride("font_focus_color", hoverFg);
+            button.AddThemeColorOverride("font_disabled_color", disabledFg);
+            button.AddThemeColorOverride("icon_normal_color", normalFg);
+            button.AddThemeColorOverride("icon_hover_color", hoverFg);
+            button.AddThemeColorOverride("icon_pressed_color", hoverFg);
+            button.AddThemeColorOverride("icon_focus_color", hoverFg);
+            button.AddThemeColorOverride("icon_disabled_color", disabledFg);
+            button.AddThemeStyleboxOverride("normal", Box(colors.Normal, colors.Border, 1, radius));
+            button.AddThemeStyleboxOverride("hover", Box(colors.Hover, colors.HoverBorder, 1, radius));
+            button.AddThemeStyleboxOverride("pressed", Box(colors.Pressed, colors.HoverBorder, 1, radius));
+            button.AddThemeStyleboxOverride("focus", Box(colors.Hover, palette.FocusBorder, 2, radius));
+            button.AddThemeStyleboxOverride("disabled", Box(palette.DisabledBg, palette.DisabledBorder, 1, radius));
+            DashboardIcons.RefreshButtonIcons(button, normalFg, disabledFg);
         }
 
         public static void ApplyIconButton(Button button, DashboardButtonKind kind = DashboardButtonKind.Subtle,
@@ -203,51 +232,89 @@ namespace STS2RitsuMetrics.Ui
         public static HSeparator Separator()
         {
             var separator = new HSeparator { CustomMinimumSize = new(0f, 9f) };
+            ApplySeparator(separator);
+            return separator;
+        }
+
+        public static void ApplySeparator(HSeparator separator)
+        {
             separator.AddThemeStyleboxOverride("separator", new StyleBoxLine
             {
-                Color = new("344A62C8"),
+                Color = new(RitsuMetricsThemeRuntime.CurrentPalette.Separator),
                 Thickness = 1,
             });
-            return separator;
         }
 
         public static StyleBoxFlat DialogStyle(float padding = 20f)
         {
-            var style = Box("0D1622FE", "6686A8FF", 1, 8);
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var style = Box(palette.DialogBg, palette.DialogBorder, 1, Math.Max(7, palette.CornerRadius + 2));
             style.ContentMarginLeft = padding;
             style.ContentMarginTop = padding - 2f;
             style.ContentMarginRight = padding;
             style.ContentMarginBottom = padding - 2f;
-            style.ShadowColor = new(0f, 0f, 0f, 0.8f);
+            style.ShadowColor = new(0f, 0f, 0f, palette.IsLight ? 0.30f : 0.80f);
             style.ShadowSize = 16;
             return style;
+        }
+
+        public static StyleBoxFlat TooltipStyle(Color? accentOverride = null, float horizontalMargin = 10f,
+            float verticalMargin = 7f)
+        {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var accent = accentOverride ?? new Color(palette.TooltipAccent);
+            var radius = Math.Min(6, Math.Max(4, palette.CornerRadius));
+            return new()
+            {
+                BgColor = new(palette.TooltipBg),
+                BorderColor = accent with { A = 0.92f },
+                BorderWidthTop = 2,
+                BorderWidthLeft = 1,
+                BorderWidthRight = 1,
+                BorderWidthBottom = 1,
+                CornerRadiusTopLeft = radius,
+                CornerRadiusTopRight = radius,
+                CornerRadiusBottomLeft = radius,
+                CornerRadiusBottomRight = radius,
+                ContentMarginLeft = horizontalMargin,
+                ContentMarginTop = verticalMargin,
+                ContentMarginRight = horizontalMargin,
+                ContentMarginBottom = verticalMargin,
+                ShadowColor = new(0f, 0f, 0f, palette.IsLight ? 0.24f : 0.68f),
+                ShadowSize = 8,
+            };
         }
 
         public static void ApplyDialogTitle(Label label)
         {
             label.AddThemeFontSizeOverride("font_size", DialogTitleFontSize);
-            label.AddThemeColorOverride("font_color", new("F3F7FCFF"));
+            label.AddThemeColorOverride("font_color", new(RitsuMetricsThemeRuntime.CurrentPalette.TitleText));
         }
 
         public static void ApplyFieldLabel(Label label)
         {
             label.AddThemeFontSizeOverride("font_size", CaptionFontSize);
-            label.AddThemeColorOverride("font_color", new("BCCADDFF"));
+            label.AddThemeColorOverride("font_color", new(RitsuMetricsThemeRuntime.CurrentPalette.FieldLabelText));
         }
 
         public static void ApplySecondaryText(Label label)
         {
             label.AddThemeFontSizeOverride("font_size", SecondaryFontSize);
-            label.AddThemeColorOverride("font_color", new("AEBED2FF"));
+            label.AddThemeColorOverride("font_color", new(RitsuMetricsThemeRuntime.CurrentPalette.SecondaryText));
         }
 
         private static void ApplyScrollBar(ScrollBar scrollBar)
         {
-            scrollBar.AddThemeStyleboxOverride("scroll", ScrollBox("101925D9", "27394EE0"));
-            scrollBar.AddThemeStyleboxOverride("scroll_focus", ScrollBox("132033E8", "426181EF"));
-            scrollBar.AddThemeStyleboxOverride("grabber", GrabberBox("49647FD9", "6E8EACEF", scrollBar));
-            scrollBar.AddThemeStyleboxOverride("grabber_highlight", GrabberBox("6689A8F2", "8CB6D7FF", scrollBar));
-            scrollBar.AddThemeStyleboxOverride("grabber_pressed", GrabberBox("78A5C8FF", "A8D4F3FF", scrollBar));
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            scrollBar.AddThemeStyleboxOverride("scroll", ScrollBox(palette.ScrollTrackBg, palette.ScrollTrackBorder));
+            scrollBar.AddThemeStyleboxOverride("scroll_focus",
+                ScrollBox(palette.ScrollTrackFocusBg, palette.ScrollTrackFocusBorder));
+            scrollBar.AddThemeStyleboxOverride("grabber",
+                GrabberBox(palette.ScrollGrabberBg, palette.ScrollGrabberBorder, scrollBar));
+            scrollBar.AddThemeStyleboxOverride("grabber_highlight",
+                GrabberBox(palette.ScrollGrabberHoverBg, palette.ScrollGrabberHoverBorder, scrollBar));
+            scrollBar.AddThemeStyleboxOverride("grabber_pressed",
+                GrabberBox(palette.ScrollGrabberPressedBg, palette.ScrollGrabberPressedBorder, scrollBar));
         }
 
         private static StyleBoxFlat GrabberBox(string background, string border, ScrollBar scrollBar)
@@ -264,22 +331,41 @@ namespace STS2RitsuMetrics.Ui
                 box.ContentMarginLeft = halfMinimumLength;
                 box.ContentMarginRight = halfMinimumLength;
             }
+
             return box;
         }
 
-        private static ButtonColors ColorsFor(DashboardButtonKind kind, DashboardStyleDefinition? style)
+        private static ButtonColors ColorsFor(
+            DashboardButtonKind kind,
+            DashboardStyleDefinition? style,
+            RitsuMetricsUiPalette palette)
         {
             return kind switch
             {
-                DashboardButtonKind.Primary => new("173A54FA", "327DB0FF", "215273FF", "193E5BFF",
-                    "68BCEFFF", "F4FAFFFF"),
-                DashboardButtonKind.Danger => new("351923F4", "7E394AFF", "512331FF", "2D151DF8",
-                    "D95D75FF", "FFDCE4FF"),
-                DashboardButtonKind.Subtle => new(style?.HeaderColor ?? "101824E8",
-                    style?.BorderColor ?? "30445BE0", "20334AF4", style?.TrackColor ?? "0B111AF2",
-                    "5C86AEF2", style?.SecondaryTextColor ?? "B8C7D9FF"),
-                _ => new(style?.SurfaceColor ?? "152131F4", style?.BorderColor ?? "3C526CE8", "21354CF8",
-                    style?.TrackColor ?? "101A27F8", "6092BDF5", style?.TextColor ?? "DCE6F4FF"),
+                DashboardButtonKind.Primary => new(
+                    palette.PrimaryNormal, palette.PrimaryBorder, palette.PrimaryHover,
+                    palette.PrimaryPressed, palette.PrimaryHoverBorder, palette.PrimaryTextColor,
+                    palette.PrimaryHoverText),
+                DashboardButtonKind.Danger => new(
+                    palette.DangerNormal, palette.DangerBorder, palette.DangerHover,
+                    palette.DangerPressed, palette.DangerHoverBorder, palette.DangerTextColor,
+                    palette.DangerHoverText),
+                DashboardButtonKind.Subtle => new(
+                    style?.HeaderColor ?? palette.SubtleNormal,
+                    palette.SubtleBorder,
+                    palette.SubtleHover,
+                    style?.TrackColor ?? palette.SubtlePressed,
+                    palette.SubtleHoverBorder,
+                    style?.SecondaryTextColor ?? palette.SubtleTextColor,
+                    palette.SubtleHoverText),
+                _ => new(
+                    style?.SurfaceColor ?? palette.StandardNormal,
+                    palette.StandardBorder,
+                    palette.StandardHover,
+                    style?.TrackColor ?? palette.StandardPressed,
+                    palette.StandardHoverBorder,
+                    style?.TextColor ?? palette.StandardTextColor,
+                    palette.StandardHoverText),
             };
         }
 
@@ -332,6 +418,7 @@ namespace STS2RitsuMetrics.Ui
             string Hover,
             string Pressed,
             string HoverBorder,
-            string Text);
+            string Text,
+            string HoverText);
     }
 }

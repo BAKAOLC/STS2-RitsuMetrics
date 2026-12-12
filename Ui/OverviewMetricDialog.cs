@@ -34,7 +34,11 @@ namespace STS2RitsuMetrics.Ui
             SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
             MouseFilter = MouseFilterEnum.Stop;
             MouseForcePassScrollEvents = false;
-            var scrim = new ColorRect { Color = new("03070DCC"), MouseFilter = MouseFilterEnum.Stop };
+            var scrim = new ColorRect
+            {
+                Color = new(RitsuMetricsThemeRuntime.CurrentPalette.DialogScrim),
+                MouseFilter = MouseFilterEnum.Stop,
+            };
             scrim.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
             AddChild(scrim);
             scrim.GuiInput += input =>
@@ -79,7 +83,13 @@ namespace STS2RitsuMetrics.Ui
             var only = new Button { ToggleMode = true, Text = T("overview.selectedOnly", "Selected only") };
             DashboardControlTheme.ApplyButton(only, DashboardButtonKind.Subtle, true);
             presets.AddChild(only);
-            only.Toggled += value => { _selectedOnly = value; Rebuild(); };
+            only.Toggled += value =>
+            {
+                _selectedOnly = value;
+                DashboardControlTheme.ApplyButton(only,
+                    value ? DashboardButtonKind.Primary : DashboardButtonKind.Subtle, true);
+                Rebuild();
+            };
             var filters = new HBoxContainer();
             body.AddChild(filters);
             _search.PlaceholderText = T("overview.searchMetrics", "Search metrics");

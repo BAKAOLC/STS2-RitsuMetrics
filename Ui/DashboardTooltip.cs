@@ -3,6 +3,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Godot;
+using STS2RitsuLib.Ui;
 using STS2RitsuMetrics.Localization;
 
 namespace STS2RitsuMetrics.Ui
@@ -138,7 +139,7 @@ namespace STS2RitsuMetrics.Ui
         {
             if (node.GetTree().Root.GetNodeOrNull<CanvasLayer>(FallbackLayerName) is { } existing)
                 return existing;
-            var fallback = new CanvasLayer { Name = FallbackLayerName, Layer = 250 };
+            var fallback = new CanvasLayer { Name = FallbackLayerName, Layer = RitsuUiLayer.Tooltip };
             node.GetTree().Root.AddChild(fallback);
             return fallback;
         }
@@ -157,6 +158,7 @@ namespace STS2RitsuMetrics.Ui
         private const float Gap = 9f;
         private const float HorizontalContentMargin = 11f;
         private const float TooltipWidth = 280f;
+        private readonly ColorRect _accentStripe;
         private readonly VBoxContainer _body;
         private readonly List<(Control Owner, string Text, string? Badge)> _hovered = [];
         private readonly Label _title;
@@ -181,9 +183,24 @@ namespace STS2RitsuMetrics.Ui
             SetProcess(false);
             CustomMinimumSize = new(TooltipWidth, 0f);
             Size = new(TooltipWidth, 1f);
-            AddThemeStyleboxOverride("panel", TooltipStyle());
+            var shell = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+            shell.AddThemeConstantOverride("separation", 0);
+            _accentStripe = new()
+            {
+                CustomMinimumSize = new(0f, 2f),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
+            shell.AddChild(_accentStripe);
+            var padding = new MarginContainer { MouseFilter = MouseFilterEnum.Ignore };
+            padding.AddThemeConstantOverride("margin_left", (int)HorizontalContentMargin);
+            padding.AddThemeConstantOverride("margin_top", 8);
+            padding.AddThemeConstantOverride("margin_right", (int)HorizontalContentMargin);
+            padding.AddThemeConstantOverride("margin_bottom", 8);
+            padding.SizeFlagsVertical = SizeFlags.ExpandFill;
+            shell.AddChild(padding);
             var content = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
-            content.AddThemeConstantOverride("separation", 10);
+            content.AddThemeConstantOverride("separation", 9);
             var heading = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
             heading.AddThemeConstantOverride("separation", 12);
             _title = new()
@@ -194,19 +211,17 @@ namespace STS2RitsuMetrics.Ui
             };
             _title.AddThemeFontOverride("font", DashboardControlTheme.EmphasisFont);
             _title.AddThemeFontSizeOverride("font_size", DashboardControlTheme.SecondaryFontSize);
-            _title.AddThemeColorOverride("font_color", new("BBC9DAFF"));
             heading.AddChild(_title);
             _badge = TextLabel(string.Empty, false);
             _badge.AutowrapMode = TextServer.AutowrapMode.Off;
             _badge.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
-            _badge.AddThemeColorOverride("font_color", new("9DB0C5FF"));
             heading.AddChild(_badge);
             content.AddChild(heading);
             _body = new()
             {
                 MouseFilter = MouseFilterEnum.Ignore,
             };
-            _body.AddThemeConstantOverride("separation", 8);
+            _body.AddThemeConstantOverride("separation", 7);
             _scroll = new()
             {
                 HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
@@ -214,10 +229,33 @@ namespace STS2RitsuMetrics.Ui
                 SizeFlagsVertical = SizeFlags.ExpandFill,
             };
             _body.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-            DashboardControlTheme.ApplyScrollContainer(_scroll);
             _scroll.AddChild(_body);
             content.AddChild(_scroll);
-            AddChild(content);
+            padding.AddChild(content);
+            AddChild(shell);
+            ApplyActiveTheme();
+        }
+
+        public override void _Ready()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged += OnThemeChanged;
+            ApplyActiveTheme();
+        }
+
+        public override void _ExitTree()
+        {
+            RitsuMetricsThemeRuntime.ThemeChanged -= OnThemeChanged;
+        }
+
+        private void OnThemeChanged()
+        {
+            if (!IsInsideTree())
+                return;
+            ApplyActiveTheme();
+            if (Visible && _displayedOwner != null && _displayedText != null)
+            {
+                BuildBody(_displayedText);
+            }
         }
 
         internal void ShowFor(Control owner, string text, string? badge = null)
@@ -300,6 +338,7 @@ namespace STS2RitsuMetrics.Ui
 
         private void ShowContent(Control owner, string text, string? badge)
         {
+            ApplyActiveTheme();
             var anchor = PlacementAnchor(owner);
             var viewport = owner.GetViewportRect().Size;
             if (Visible && ReferenceEquals(_displayedOwner, owner) &&
@@ -366,7 +405,8 @@ namespace STS2RitsuMetrics.Ui
                 if (separator < 0)
                 {
                     var section = TextLabel(line, false);
-                    section.AddThemeColorOverride("font_color", new("78BCECFF"));
+                    section.AddThemeColorOverride("font_color",
+                        new(RitsuMetricsThemeRuntime.CurrentPalette.TooltipAccent));
                     Add(section, SizeLabel(section, width));
                     continue;
                 }
@@ -449,12 +489,24 @@ namespace STS2RitsuMetrics.Ui
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 AutowrapMode = TextServer.AutowrapMode.WordSmart,
             };
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
             label.AddThemeFontOverride("font",
                 emphasized ? DashboardControlTheme.EmphasisFont : DashboardControlTheme.BodyFont);
             label.AddThemeFontSizeOverride("font_size",
                 emphasized ? DashboardControlTheme.SecondaryFontSize + 3 : DashboardControlTheme.CaptionFontSize);
-            label.AddThemeColorOverride("font_color", new(emphasized ? "F1F5FAFF" : "9DB0C5FF"));
+            label.AddThemeColorOverride("font_color", new(emphasized ? palette.TooltipText : palette.TooltipMeta));
             return label;
+        }
+
+        private void ApplyActiveTheme()
+        {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            AddThemeStyleboxOverride("panel", TooltipStyle());
+            _accentStripe.Color = new(palette.TooltipAccent);
+            _title.AddThemeFontOverride("font", DashboardControlTheme.EmphasisFont);
+            _title.AddThemeColorOverride("font_color", new(palette.TooltipTitle));
+            _badge.AddThemeColorOverride("font_color", new(palette.TooltipMeta));
+            DashboardControlTheme.ApplyScrollContainer(_scroll);
         }
 
         private static Rect2 PlacementAnchor(Control owner)
@@ -489,21 +541,26 @@ namespace STS2RitsuMetrics.Ui
 
         private static StyleBoxFlat TooltipStyle()
         {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var radius = Math.Min(6, Math.Max(4, palette.CornerRadius));
             return new()
             {
-                BgColor = new("0A111BF8"),
-                BorderColor = new("56A8E8E6"),
-                BorderWidthTop = 2,
-                CornerRadiusTopLeft = 5,
-                CornerRadiusTopRight = 5,
-                CornerRadiusBottomLeft = 5,
-                CornerRadiusBottomRight = 5,
-                ContentMarginLeft = HorizontalContentMargin,
-                ContentMarginTop = 8f,
-                ContentMarginRight = HorizontalContentMargin,
-                ContentMarginBottom = 8f,
-                ShadowColor = new(0f, 0f, 0f, 0.68f),
-                ShadowSize = 7,
+                BgColor = new(palette.TooltipBg),
+                BorderColor = new(palette.TooltipBorder),
+                BorderWidthTop = 1,
+                BorderWidthLeft = 1,
+                BorderWidthRight = 1,
+                BorderWidthBottom = 1,
+                CornerRadiusTopLeft = radius,
+                CornerRadiusTopRight = radius,
+                CornerRadiusBottomLeft = radius,
+                CornerRadiusBottomRight = radius,
+                ContentMarginLeft = 0f,
+                ContentMarginTop = 0f,
+                ContentMarginRight = 0f,
+                ContentMarginBottom = 0f,
+                ShadowColor = new(0f, 0f, 0f, palette.IsLight ? 0.26f : 0.68f),
+                ShadowSize = 8,
             };
         }
     }

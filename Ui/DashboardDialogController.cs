@@ -9,6 +9,8 @@ namespace STS2RitsuMetrics.Ui
         private readonly Button _cancel;
         private readonly Button _confirm;
         private readonly Label _message;
+        private readonly PanelContainer _panel;
+        private readonly ColorRect _scrim;
         private readonly Label _title;
         private Action? _confirmed;
 
@@ -21,15 +23,15 @@ namespace STS2RitsuMetrics.Ui
             ZIndex = 500;
             Hide();
 
-            var scrim = new ColorRect
+            _scrim = new()
             {
                 LayoutMode = 1,
                 AnchorsPreset = (int)LayoutPreset.FullRect,
-                Color = new("03070DB8"),
+                Color = new(RitsuMetricsThemeRuntime.CurrentPalette.DialogScrim),
                 MouseFilter = MouseFilterEnum.Stop,
             };
-            scrim.GuiInput += OnScrimInput;
-            AddChild(scrim);
+            _scrim.GuiInput += OnScrimInput;
+            AddChild(_scrim);
 
             var center = new CenterContainer
             {
@@ -38,16 +40,16 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             AddChild(center);
-            var panel = new PanelContainer
+            _panel = new()
             {
                 CustomMinimumSize = new(460f, 0f),
                 MouseFilter = MouseFilterEnum.Stop,
             };
-            panel.AddThemeStyleboxOverride("panel", DashboardControlTheme.DialogStyle(22f));
-            center.AddChild(panel);
+            _panel.AddThemeStyleboxOverride("panel", DashboardControlTheme.DialogStyle(22f));
+            center.AddChild(_panel);
             var content = new VBoxContainer();
             content.AddThemeConstantOverride("separation", 14);
-            panel.AddChild(content);
+            _panel.AddChild(content);
 
             _title = new()
             {
@@ -77,6 +79,16 @@ namespace STS2RitsuMetrics.Ui
             DashboardControlTheme.ApplyButton(_confirm, DashboardButtonKind.Danger);
             _confirm.Pressed += Confirm;
             actions.AddChild(_confirm);
+        }
+
+        internal void RefreshTheme()
+        {
+            _scrim.Color = new(RitsuMetricsThemeRuntime.CurrentPalette.DialogScrim);
+            _panel.AddThemeStyleboxOverride("panel", DashboardControlTheme.DialogStyle(22f));
+            DashboardControlTheme.ApplyDialogTitle(_title);
+            DashboardControlTheme.ApplySecondaryText(_message);
+            DashboardControlTheme.ApplyButton(_cancel);
+            DashboardControlTheme.ApplyButton(_confirm, DashboardButtonKind.Danger);
         }
 
         internal void ShowConfirmation(

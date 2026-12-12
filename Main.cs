@@ -31,6 +31,7 @@ namespace STS2RitsuMetrics
                 Logger.Info(
                     $"Initializing {ModConstants.ModId} {ModConstants.Version} (API v{ModConstants.ApiVersion})");
                 ModData.Initialize();
+                RitsuMetricsThemeRuntime.Initialize();
                 Collectors = new(Logger);
                 Collectors.RegisterBuiltIns();
                 Dashboards = new();

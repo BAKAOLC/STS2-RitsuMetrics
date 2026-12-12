@@ -12,12 +12,20 @@ namespace STS2RitsuMetrics.Ui
     internal sealed partial class DashboardManagerPanel : PanelContainer
     {
         private static readonly Vector2 ManagerSize = new(600f, 560f);
+        private readonly List<HSeparator> _separators = [];
+        private Button _analysisButton = null!;
+        private Button _closeButton = null!;
         private DashboardConfigurationDialog _configuration = null!;
         private Label _count = null!;
+        private Button _createButton = null!;
         private Vector2 _dragOffset;
         private bool _dragging;
         private DashboardHost _host = null!;
+        private Label _listTitle = null!;
         private DashboardRegistry _registry = null!;
+        private DashboardScrollContainer _scroll = null!;
+        private Button _settingsButton = null!;
+        private Label _title = null!;
         private VBoxContainer _windows = null!;
 
         internal void Initialize(DashboardHost host, DashboardRegistry registry)
@@ -70,10 +78,33 @@ namespace STS2RitsuMetrics.Ui
                 _configuration.RebuildOptions();
         }
 
+        internal void RefreshTheme()
+        {
+            if (!IsInsideTree())
+                return;
+            ApplyPanelStyle();
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            _title.AddThemeColorOverride("font_color", new(palette.TitleText));
+            _listTitle.AddThemeColorOverride("font_color", new(palette.PrimaryText));
+            _count.AddThemeColorOverride("font_color", new(palette.MutedText));
+            DashboardControlTheme.ApplyIconButton(_settingsButton, DashboardButtonKind.Subtle, compact: true);
+            _settingsButton.CustomMinimumSize = new(38f, 38f);
+            DashboardControlTheme.ApplyIconButton(_closeButton, DashboardButtonKind.Danger, compact: true);
+            _closeButton.CustomMinimumSize = new(38f, 38f);
+            DashboardControlTheme.ApplyButton(_analysisButton, DashboardButtonKind.Standard);
+            DashboardControlTheme.ApplyButton(_createButton, DashboardButtonKind.Primary);
+            DashboardControlTheme.ApplyScrollContainer(_scroll);
+            foreach (var separator in _separators)
+                DashboardControlTheme.ApplySeparator(separator);
+            _configuration.RefreshTheme();
+            RefreshWindows();
+        }
+
         internal void RefreshWindows()
         {
             if (!IsInstanceValid(_windows))
                 return;
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
             _count.Text = _host.WindowInfos.Count.ToString(CultureInfo.InvariantCulture);
             Clear(_windows);
             if (_host.WindowInfos.Count == 0)
@@ -84,9 +115,9 @@ namespace STS2RitsuMetrics.Ui
                     CustomMinimumSize = new(0f, 90f),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
-                    Modulate = new("91A1B6FF"),
                 };
                 empty.AddThemeFontSizeOverride("font_size", DashboardControlTheme.SecondaryFontSize);
+                empty.AddThemeColorOverride("font_color", new(palette.MutedText));
                 _windows.AddChild(empty);
                 return;
             }
@@ -100,23 +131,30 @@ namespace STS2RitsuMetrics.Ui
             CustomMinimumSize = ManagerSize;
             Size = ManagerSize;
             MouseFilter = MouseFilterEnum.Stop;
+            ApplyPanelStyle();
+        }
+
+        private void ApplyPanelStyle()
+        {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var radius = Math.Max(6, palette.CornerRadius + 2);
             AddThemeStyleboxOverride("panel", new StyleBoxFlat
             {
-                BgColor = new("0C121CFB"),
-                BorderColor = new("59718CEB"),
+                BgColor = new(palette.PanelBg),
+                BorderColor = new(palette.PanelBorder),
                 BorderWidthLeft = 1,
                 BorderWidthTop = 1,
                 BorderWidthRight = 1,
                 BorderWidthBottom = 1,
-                CornerRadiusTopLeft = 7,
-                CornerRadiusTopRight = 7,
-                CornerRadiusBottomLeft = 7,
-                CornerRadiusBottomRight = 7,
+                CornerRadiusTopLeft = radius,
+                CornerRadiusTopRight = radius,
+                CornerRadiusBottomLeft = radius,
+                CornerRadiusBottomRight = radius,
                 ContentMarginLeft = 14f,
                 ContentMarginTop = 11f,
                 ContentMarginRight = 14f,
                 ContentMarginBottom = 14f,
-                ShadowColor = new(0f, 0f, 0f, 0.65f),
+                ShadowColor = new(0f, 0f, 0f, palette.IsLight ? 0.28f : 0.65f),
                 ShadowSize = 10,
             });
         }
@@ -135,80 +173,87 @@ namespace STS2RitsuMetrics.Ui
             root.AddThemeConstantOverride("separation", 9);
             AddChild(root);
 
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
             var header = new HBoxContainer
             {
                 CustomMinimumSize = new(0f, 42f),
                 MouseFilter = MouseFilterEnum.Stop,
             };
             header.GuiInput += OnHeaderInput;
-            var title = new Label
+            _title = new()
             {
                 Text = ModLocalization.Get("dashboard.manager", "Dashboard manager"),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 VerticalAlignment = VerticalAlignment.Center,
                 MouseFilter = MouseFilterEnum.Ignore,
             };
-            title.AddThemeFontSizeOverride("font_size", DashboardControlTheme.SectionTitleFontSize);
-            header.AddChild(title);
-            var settings = SmallButton(DashboardIcon.Settings,
+            _title.AddThemeFontSizeOverride("font_size", DashboardControlTheme.SectionTitleFontSize);
+            _title.AddThemeColorOverride("font_color", new(palette.TitleText));
+            header.AddChild(_title);
+            _settingsButton = SmallButton(DashboardIcon.Settings,
                 ModLocalization.Get("dashboard.openSettings", "Open RitsuMetrics settings"));
-            settings.Pressed += OpenSettings;
-            header.AddChild(settings);
-            var close = SmallButton(DashboardIcon.Close, ModLocalization.Get("dialog.close", "Close"),
+            _settingsButton.Pressed += OpenSettings;
+            header.AddChild(_settingsButton);
+            _closeButton = SmallButton(DashboardIcon.Close, ModLocalization.Get("dialog.close", "Close"),
                 DashboardButtonKind.Danger);
-            close.Pressed += () =>
+            _closeButton.Pressed += () =>
             {
                 _configuration.Dismiss();
                 Hide();
             };
-            header.AddChild(close);
+            header.AddChild(_closeButton);
             root.AddChild(header);
-            root.AddChild(DashboardControlTheme.Separator());
+            var topSeparator = DashboardControlTheme.Separator();
+            _separators.Add(topSeparator);
+            root.AddChild(topSeparator);
 
-            var analysis = new Button
+            _analysisButton = new()
             {
                 Text = ModLocalization.Get("analysis.open", "Open analytics center"),
                 CustomMinimumSize = new(0f, 44f),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
             };
-            DashboardControlTheme.ApplyButton(analysis, DashboardButtonKind.Primary);
-            analysis.Pressed += _host.ToggleAnalysisCenter;
-            root.AddChild(analysis);
+            DashboardControlTheme.ApplyButton(_analysisButton, DashboardButtonKind.Standard);
+            _analysisButton.Pressed += _host.ToggleAnalysisCenter;
+            root.AddChild(_analysisButton);
 
             var listHeader = new HBoxContainer();
-            var listTitle = new Label
+            _listTitle = new()
             {
                 Text = ModLocalization.Get("dashboard.currentWindows", "Current floating dashboards"),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            listTitle.AddThemeFontSizeOverride("font_size", DashboardControlTheme.BodyFontSize);
-            listHeader.AddChild(listTitle);
+            _listTitle.AddThemeFontSizeOverride("font_size", DashboardControlTheme.BodyFontSize);
+            _listTitle.AddThemeColorOverride("font_color", new(palette.PrimaryText));
+            listHeader.AddChild(_listTitle);
             _count = new()
             {
                 Text = _host.WindowInfos.Count.ToString(CultureInfo.InvariantCulture),
-                Modulate = new("91A1B6FF"),
             };
             _count.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
+            _count.AddThemeColorOverride("font_color", new(palette.MutedText));
             listHeader.AddChild(_count);
             root.AddChild(listHeader);
 
-            var scroll = new DashboardScrollContainer();
+            _scroll = new();
             _windows = new() { SizeFlagsHorizontal = SizeFlags.ExpandFill };
             _windows.AddThemeConstantOverride("separation", 7);
-            scroll.SetContent(_windows);
-            root.AddChild(scroll);
-            root.AddChild(DashboardControlTheme.Separator());
+            _scroll.SetContent(_windows);
+            root.AddChild(_scroll);
+            var bottomSeparator = DashboardControlTheme.Separator();
+            _separators.Add(bottomSeparator);
+            root.AddChild(bottomSeparator);
 
-            var create = new Button
+            _createButton = new()
             {
                 Text = ModLocalization.Get("dashboard.new", "New floating dashboard"),
                 CustomMinimumSize = new(0f, 44f),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
             };
-            DashboardControlTheme.ApplyButton(create, DashboardButtonKind.Primary);
-            create.Pressed += _configuration.OpenCreate;
-            root.AddChild(create);
+            DashboardControlTheme.ApplyButton(_createButton, DashboardButtonKind.Primary);
+            _createButton.Pressed += _configuration.OpenCreate;
+            root.AddChild(_createButton);
 
             AddChild(_configuration);
         }
@@ -224,20 +269,22 @@ namespace STS2RitsuMetrics.Ui
 
         private PanelContainer WindowCard(DashboardWindowInfo info)
         {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var radius = palette.CornerRadius;
             var definition = _registry.Definitions.FirstOrDefault(item => item.Id == info.DashboardId);
             var panel = new PanelContainer { CustomMinimumSize = new(0f, 70f) };
             panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
             {
-                BgColor = new("141D2AEF"),
-                BorderColor = new("344A63D8"),
+                BgColor = new(palette.CardBg),
+                BorderColor = new(palette.CardBorder),
                 BorderWidthLeft = 1,
                 BorderWidthTop = 1,
                 BorderWidthRight = 1,
                 BorderWidthBottom = 1,
-                CornerRadiusTopLeft = 5,
-                CornerRadiusTopRight = 5,
-                CornerRadiusBottomLeft = 5,
-                CornerRadiusBottomRight = 5,
+                CornerRadiusTopLeft = radius,
+                CornerRadiusTopRight = radius,
+                CornerRadiusBottomLeft = radius,
+                CornerRadiusBottomRight = radius,
                 ContentMarginLeft = 10f,
                 ContentMarginTop = 7f,
                 ContentMarginRight = 8f,
@@ -258,14 +305,15 @@ namespace STS2RitsuMetrics.Ui
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             };
             name.AddThemeFontSizeOverride("font_size", DashboardControlTheme.BodyFontSize);
+            name.AddThemeColorOverride("font_color", new(palette.PrimaryText));
             identity.AddChild(name);
             var status = new Label
             {
                 Text = WindowStatus(info),
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
-                Modulate = new("95A7BDFF"),
             };
             status.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
+            status.AddThemeColorOverride("font_color", new(palette.SecondaryText));
             identity.AddChild(status);
             row.AddChild(identity);
 

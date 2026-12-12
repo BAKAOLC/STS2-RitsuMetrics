@@ -13,13 +13,6 @@ namespace STS2RitsuMetrics.Ui
     {
         private const double SearchDelaySeconds = 0.18d;
 
-        private static readonly DashboardStyleDefinition HistoryPlayerStyle = new()
-        {
-            Id = "ritsumetrics.analysis-history",
-            Name = "Analysis history",
-            SurfaceColor = "0C141FFF",
-        };
-
         private readonly Dictionary<(string RunId, string CombatId), string> _combatSearchText = [];
         private readonly HashSet<string> _expandedRunIds = new(StringComparer.Ordinal);
 
@@ -90,7 +83,11 @@ namespace STS2RitsuMetrics.Ui
 
         public override void _ExitTree()
         {
-            GetViewport().SizeChanged -= OnViewportSizeChanged;
+            var viewport = GetViewport();
+            if (viewport != null)
+                viewport.SizeChanged -= OnViewportSizeChanged;
+            InvalidateSelectedRunData();
+            CancelSelectedRunSummaryLoad();
             DisposeRenderer();
         }
 
@@ -127,6 +124,24 @@ namespace STS2RitsuMetrics.Ui
             DisposeRenderer();
             InvalidateSelectedRunData();
             CancelSelectedRunSummaryLoad();
+        }
+
+        internal void RefreshTheme()
+        {
+            if (!IsInsideTree())
+                return;
+            ApplyChromeTheme();
+            _dialogs.RefreshTheme();
+            _historyHash = 0;
+            if (Visible)
+            {
+                RefreshHistoryIfNeeded();
+                RefreshRenderer();
+            }
+            else
+            {
+                MarkDirty();
+            }
         }
 
         internal void OpenCurrentRunOverview()
@@ -441,12 +456,15 @@ namespace STS2RitsuMetrics.Ui
             }
 
             if (_historyRows.GetChildCount() == 0)
-                _historyRows.AddChild(new Label
+            {
+                var empty = new Label
                 {
                     Text = ModLocalization.Get("analysis.noHistory", "No matching combat history"),
                     AutowrapMode = TextServer.AutowrapMode.WordSmart,
-                    Modulate = new("9FAABEFF"),
-                });
+                };
+                empty.AddThemeColorOverride("font_color", new(RitsuMetricsThemeRuntime.CurrentPalette.MutedText));
+                _historyRows.AddChild(empty);
+            }
             _historySummary.Text = search.Length == 0
                 ? ModLocalization.Format("analysis.historySummary", "{0} runs · {1} combats", _runs.Length,
                     _runs.Sum(run => run.Combats.Count))
@@ -570,16 +588,29 @@ namespace STS2RitsuMetrics.Ui
         }
 
         private static IReadOnlyDictionary<string, string> RunPlayerColors(
-            IReadOnlyList<PlayerMetricSnapshot> players)
+            IReadOnlyList<PlayerMetricSnapshot> players,
+            bool selected)
         {
-            return PlayerColorPalette.Resolve(
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var rowBg = selected ? palette.PrimaryNormal : palette.SubtleNormal;
+            var style = new DashboardStyleDefinition
+            {
+                Id = "ritsumetrics.analysis-history",
+                Name = "Analysis history",
+                SurfaceColor = rowBg,
+            };
+            var resolved = PlayerColorPalette.Resolve(
                 players.Select(player => new PlayerColorIdentity(
                     player.PlayerKey,
                     player.PlayerNetId,
                     player.CharacterId,
                     player.IdentityColor)),
-                HistoryPlayerStyle,
+                style,
                 CharacterPortraitCache.GetNameColor);
+            var adjusted = new Dictionary<string, string>(resolved.Count, StringComparer.Ordinal);
+            foreach (var (key, color) in resolved)
+                adjusted[key] = RitsuMetricsUiPalette.EnsureReadableText(color, rowBg, 4.5d);
+            return adjusted;
         }
 
         private static string RunStatus(RunSnapshot run, bool active)
@@ -809,7 +840,9 @@ namespace STS2RitsuMetrics.Ui
                 _scope.Selected,
                 requirements.Components,
                 metricSelectionKey,
-                ModData.HistoryGeneration);
+                ModData.HistoryGeneration,
+                _historyLoadRevision,
+                ModLocalization.CurrentLanguage);
             if (_selectedRunDataKey == key)
                 return _selectedRunData;
 
@@ -895,23 +928,32 @@ namespace STS2RitsuMetrics.Ui
                     selectedCombatId,
                     cancellation.Token);
                 if (!IsInsideTree() || !Visible || revision != _selectedRunLoadRevision ||
-                    _selectedRunLoadKey != key || key.HistoryGeneration != ModData.HistoryGeneration)
+                    _selectedRunLoadKey != key || key.HistoryGeneration != ModData.HistoryGeneration ||
+                    key.HistoryLoadRevision != _historyLoadRevision)
                     return;
 
-                if (run != null)
-                {
-                    run = AnalysisSnapshotSelector.Select(
-                        run,
-                        scope,
-                        requirements.Components,
-                        key.CombatId);
-                    run = DashboardSnapshotProjector.Project(run, metricIds);
-                }
+                var prepared = run == null
+                    ? null
+                    : await Task.Run(() =>
+                    {
+                        var selected = AnalysisSnapshotSelector.Select(
+                            run,
+                            scope,
+                            requirements.Components,
+                            key.CombatId);
+                        var projected = DashboardSnapshotProjector.Project(selected, metricIds);
+                        return projected == null ? null : LocalizedSnapshotResolver.Resolve(projected);
+                    }, cancellation.Token);
+                if (!IsInsideTree() || !Visible || revision != _selectedRunLoadRevision ||
+                    _selectedRunLoadKey != key || key.HistoryGeneration != ModData.HistoryGeneration ||
+                    key.HistoryLoadRevision != _historyLoadRevision ||
+                    !string.Equals(key.Language, ModLocalization.CurrentLanguage, StringComparison.Ordinal))
+                    return;
 
                 _selectedRunLoadKey = null;
                 _selectedRunLoadCancellation?.Dispose();
                 _selectedRunLoadCancellation = null;
-                _selectedRunData = run == null ? null : LocalizedSnapshotResolver.Resolve(run);
+                _selectedRunData = prepared;
                 _selectedRunDataKey = key;
                 if (_selectedRunData != null)
                 {
@@ -920,7 +962,7 @@ namespace STS2RitsuMetrics.Ui
                 }
 
                 _selectedRunAggregateCache.Reset();
-                _status.Text = run == null
+                _status.Text = prepared == null
                     ? ModLocalization.Get("analysis.loadHistoryFailed", "Could not load the selected combat history.")
                     : string.Empty;
                 MarkDirty();
@@ -1117,7 +1159,7 @@ namespace STS2RitsuMetrics.Ui
                 return;
             var run = SelectedRun();
             var snapshot = SelectedSnapshot();
-            var style = _registry.ResolveStyle("ritsumetrics.compact");
+            var style = RitsuMetricsThemeRuntime.CurrentDashboardStyle;
             _parameters["metric_id"] = Selected(_metric, _metricIds) ?? MetricIds.DamageContribution;
             try
             {
@@ -1268,7 +1310,9 @@ namespace STS2RitsuMetrics.Ui
             int Scope,
             DashboardDataComponents Components,
             string MetricSelectionKey,
-            long HistoryGeneration);
+            long HistoryGeneration,
+            long HistoryLoadRevision,
+            string Language);
 
         private readonly record struct SelectedRunSummaryKey(string RunId, long HistoryGeneration);
     }

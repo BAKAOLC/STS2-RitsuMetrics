@@ -7,7 +7,8 @@ using MegaCrit.Sts2.Core.Nodes.Screens.Capstones;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using MegaCrit.Sts2.Core.Runs;
 using STS2RitsuLib;
-using STS2RitsuLib.Ui.Shell.Theme;
+using STS2RitsuLib.Ui;
+using STS2RitsuLib.Ui.Shell;
 using STS2RitsuMetrics.Api;
 using STS2RitsuMetrics.Core;
 using STS2RitsuMetrics.Data;
@@ -18,11 +19,10 @@ namespace STS2RitsuMetrics.Ui
 {
     internal sealed partial class DashboardHost : CanvasLayer
     {
-        private const int FloatingWindowLayer = 120;
+        private const int FloatingWindowLayer = RitsuUiLayer.PersistentHud;
         private IDisposable? _roomVisibilitySubscription;
-        private const int RitsuLibWorkspaceLayer = 180;
-        private const int ControlSurfaceLayer = RitsuLibWorkspaceLayer + 1;
-        private const int BehindCapstoneLayer = -1;
+        private const int ControlSurfaceLayer = RitsuUiLayer.ModWorkspace;
+        private const int BehindCapstoneLayer = RitsuUiLayer.CombatHud;
         private const double DashboardDataRefreshInterval = 0.12d;
         private readonly Lock _dashboardDataGate = new();
         private readonly RunAggregateCache _runAggregateCache = new();
@@ -38,6 +38,7 @@ namespace STS2RitsuMetrics.Ui
         private long _cachedSnapshotRevision = -1;
         private NCapstoneContainer? _capstoneContainer;
         private bool _capstoneInUse;
+        private bool _controlSurfaceThemePending;
         private bool _dashboardRefreshRequested;
         private bool _dashboardRefreshRunning;
         private bool _dashboardRefreshScheduled;
@@ -91,7 +92,7 @@ namespace STS2RitsuMetrics.Ui
             _registry.OpenRequested += DrainOpenRequests;
             _registry.CloseRequested += CloseWindow;
             Main.Collectors.DataChanged += MarkDirty;
-            RitsuShellThemeRuntime.ThemeChanged += OnShellThemeChanged;
+            RitsuMetricsThemeRuntime.ThemeChanged += OnModuleThemeChanged;
             ModLocalization.Changed += OnLocalizationChanged;
             ModData.HistoryReady += OnHistoryReady;
             ModData.SettingsChanged += OnSettingsChanged;
@@ -118,7 +119,7 @@ namespace STS2RitsuMetrics.Ui
             _registry.OpenRequested -= DrainOpenRequests;
             _registry.CloseRequested -= CloseWindow;
             Main.Collectors.DataChanged -= MarkDirty;
-            RitsuShellThemeRuntime.ThemeChanged -= OnShellThemeChanged;
+            RitsuMetricsThemeRuntime.ThemeChanged -= OnModuleThemeChanged;
             ModLocalization.Changed -= OnLocalizationChanged;
             ModData.HistoryReady -= OnHistoryReady;
             ModData.SettingsChanged -= OnSettingsChanged;
@@ -137,7 +138,8 @@ namespace STS2RitsuMetrics.Ui
 
         public override void _UnhandledInput(InputEvent @event)
         {
-            if (OverviewMetricDialog.OpenDialogs > 0)
+            if (OverviewMetricDialog.OpenDialogs > 0 ||
+                RitsuBlockingOverlayRegistry.HasActiveBlockingOverlay(GetViewport()))
                 return;
             if (@event is not InputEventKey { Pressed: true, Echo: false } key)
                 return;
@@ -202,6 +204,7 @@ namespace STS2RitsuMetrics.Ui
 
         internal void ToggleManager()
         {
+            FlushPendingControlSurfaceThemeIfHidden();
             if (_manager is not { } manager || !IsInstanceValid(manager))
                 return;
             if (!ModData.Settings.OverlayEnabled)
@@ -211,17 +214,23 @@ namespace STS2RitsuMetrics.Ui
             }
 
             manager.Toggle();
+            if (!manager.Visible)
+                FlushPendingControlSurfaceThemeIfHidden();
         }
 
         internal void ToggleAnalysisCenter()
         {
+            FlushPendingControlSurfaceThemeIfHidden();
             if (_analysisCenter is not { } analysisCenter || !IsInstanceValid(analysisCenter))
                 return;
             analysisCenter.Toggle();
+            if (!analysisCenter.Visible)
+                FlushPendingControlSurfaceThemeIfHidden();
         }
 
         internal void OpenCurrentRunOverview()
         {
+            FlushPendingControlSurfaceThemeIfHidden();
             if (_analysisCenter is not { } analysisCenter || !IsInstanceValid(analysisCenter))
                 return;
             analysisCenter.OpenCurrentRunOverview();
@@ -258,7 +267,8 @@ namespace STS2RitsuMetrics.Ui
             IReadOnlyDictionary<string, string> parameters)
         {
             if (_windows.TryGetValue(instanceId, out var window))
-                window.Configure(scope, IsBuiltIn(window.DashboardId) ? "ritsumetrics.compact" : styleId,
+                window.Configure(scope,
+                    IsBuiltIn(window.DashboardId) ? RitsuMetricsThemeRuntime.DefaultThemeId : styleId,
                     parameters);
             DashboardConsumersChanged();
             _manager?.RefreshWindows();
@@ -292,7 +302,7 @@ namespace STS2RitsuMetrics.Ui
                     candidate.InstanceId != instanceId && candidate.DashboardId == dashboardId))
                 return false;
             var styleId = IsBuiltIn(dashboardId)
-                ? "ritsumetrics.compact"
+                ? RitsuMetricsThemeRuntime.DefaultThemeId
                 : provider.Definition.DefaultStyleId;
             if (!window.SwitchDashboard(provider, styleId, parameters))
                 return false;
@@ -324,7 +334,7 @@ namespace STS2RitsuMetrics.Ui
                 DashboardId = dashboardId,
                 Scope = options.Scope,
                 StyleId = IsBuiltIn(dashboardId)
-                    ? "ritsumetrics.compact"
+                    ? RitsuMetricsThemeRuntime.DefaultThemeId
                     : options.StyleId ?? provider.Definition.DefaultStyleId,
                 PositionX = options.PositionX ?? 0f,
                 PositionY = options.PositionY ?? 92f + cascade * 26f,
@@ -426,7 +436,7 @@ namespace STS2RitsuMetrics.Ui
                 if (_registry.TryGetProvider(state.DashboardId, out var provider))
                 {
                     if (IsBuiltIn(state.DashboardId))
-                        state.StyleId = "ritsumetrics.compact";
+                        state.StyleId = RitsuMetricsThemeRuntime.DefaultThemeId;
                     AddWindow(state, provider);
                 }
         }
@@ -456,11 +466,49 @@ namespace STS2RitsuMetrics.Ui
                 manager.MoveToFront();
         }
 
-        private void OnShellThemeChanged()
+        private void OnModuleThemeChanged()
         {
             if (!IsInsideTree())
                 return;
-            Callable.From(ApplyTypographyTheme).CallDeferred();
+            Callable.From(ApplyModuleThemeRefresh).CallDeferred();
+        }
+
+        private void ApplyModuleThemeRefresh()
+        {
+            if (!IsInsideTree())
+                return;
+            ApplyTypographyTheme();
+            foreach (var window in _windows.Values)
+                window.ApplyGlobalSettings(false);
+            _manager?.RefreshTheme();
+            _analysisCenter?.RefreshTheme();
+            _controlSurfaceThemePending = false;
+        }
+
+        private void FlushPendingControlSurfaceThemeIfHidden()
+        {
+            if (!_controlSurfaceThemePending || !IsInsideTree())
+                return;
+            if (_manager is { Visible: true } || _analysisCenter is { Visible: true })
+                return;
+            RebuildControlSurfacesForTheme();
+        }
+
+        private void RebuildControlSurfacesForTheme()
+        {
+            _controlSurfaceThemePending = false;
+            if (_manager is { } currentManager && IsInstanceValid(currentManager))
+                DetachAndFree(currentManager);
+            if (_analysisCenter is { } analysisCenter && IsInstanceValid(analysisCenter))
+            {
+                analysisCenter.DisposeRenderer();
+                DetachAndFree(analysisCenter);
+            }
+
+            _manager = null;
+            _analysisCenter = null;
+            CreateControlSurfaces();
+            ApplyTypographyTheme();
         }
 
         private void OnLocalizationChanged()
@@ -597,7 +645,7 @@ namespace STS2RitsuMetrics.Ui
                     DashboardId = dashboardId,
                     Scope = options.Scope,
                     StyleId = IsBuiltIn(dashboardId)
-                        ? "ritsumetrics.compact"
+                        ? RitsuMetricsThemeRuntime.DefaultThemeId
                         : options.StyleId ?? provider.Definition.DefaultStyleId,
                     PositionX = options.PositionX ?? 0f,
                     PositionY = options.PositionY ?? 92f + cascade * 26f,
@@ -614,14 +662,19 @@ namespace STS2RitsuMetrics.Ui
 
         private void OnRegistryChanged()
         {
-            foreach (var window in _windows.Values)
-                window.RebuildMenus();
-            _manager?.RebuildOptions();
-            _analysisCenter?.RebuildOptions();
+            RebuildRegisteredMenus();
             foreach (var state in ModData.Settings.DashboardWindows.Select(Clone))
                 if (!_windows.ContainsKey(state.InstanceId) &&
                     _registry.TryGetProvider(state.DashboardId, out var provider))
                     AddWindow(state, provider);
+        }
+
+        private void RebuildRegisteredMenus()
+        {
+            foreach (var window in _windows.Values)
+                window.RebuildMenus();
+            _manager?.RebuildOptions();
+            _analysisCenter?.RebuildOptions();
         }
 
         private void MarkAllDirty()
@@ -631,6 +684,12 @@ namespace STS2RitsuMetrics.Ui
 
         private void MarkDirty(MetricsChange change)
         {
+            if (change.Kind.HasFlag(MetricsChangeKind.Definitions))
+                Callable.From(() =>
+                {
+                    if (IsInsideTree())
+                        RebuildRegisteredMenus();
+                }).CallDeferred();
             if (change.Kind.HasFlag(MetricsChangeKind.RunStructure))
                 ScheduleVisibilityUpdate();
             _analysisCenter?.MarkDirty(change);
@@ -975,7 +1034,7 @@ namespace STS2RitsuMetrics.Ui
                 settings.OpacityPercent,
                 settings.ToggleKey,
                 RunManager.Instance.IsInProgress);
-            return HashCode.Combine(displaySettings, RunManager.Instance.IsGameOver,
+            return HashCode.Combine(displaySettings, settings.ThemeId, RunManager.Instance.IsGameOver,
                 RunManager.Instance.DebugOnlyGetState()?.CurrentRoom,
                 RunManager.Instance.DebugOnlyGetState()?.CurrentRoom?.IsVictoryRoom == true);
         }

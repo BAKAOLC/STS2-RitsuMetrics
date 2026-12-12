@@ -10,7 +10,20 @@ namespace STS2RitsuMetrics.Ui
 {
     internal sealed partial class AnalysisCenter
     {
+        private readonly List<Label> _selectorLabels = [];
+        private Button _attribution = null!;
+        private Button _exportCsv = null!;
+        private Button _exportJson = null!;
         private HBoxContainer _header = null!;
+        private ColorRect _headerAccent = null!;
+        private Label _headerSubtitle = null!;
+        private PanelContainer _headerSurface = null!;
+        private Label _headerTitle = null!;
+        private PanelContainer _historyPanel = null!;
+        private DashboardScrollContainer _historyScroll = null!;
+        private Label _historyTitle = null!;
+        private Button _refresh = null!;
+        private HSplitContainer _split = null!;
 
         private void BuildUi()
         {
@@ -49,36 +62,26 @@ namespace STS2RitsuMetrics.Ui
 
             _dialogs = new();
             AddChild(_dialogs);
+            ApplyChromeTheme();
         }
 
         private void BuildHeader(VBoxContainer root)
         {
-            var headerSurface = new PanelContainer();
-            headerSurface.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-            {
-                BgColor = new("101824FA"),
-                BorderColor = new("4B607AE0"),
-                BorderWidthBottom = 1,
-                ContentMarginLeft = 13f,
-                ContentMarginTop = 8f,
-                ContentMarginRight = 9f,
-                ContentMarginBottom = 8f,
-            });
-            root.AddChild(headerSurface);
+            _headerSurface = new();
+            root.AddChild(_headerSurface);
             _header = new()
             {
                 CustomMinimumSize = new(0, 60),
                 MouseFilter = MouseFilterEnum.Pass,
             };
             _header.AddThemeConstantOverride("separation", 7);
-            headerSurface.AddChild(_header);
-            var accent = new ColorRect
+            _headerSurface.AddChild(_header);
+            _headerAccent = new()
             {
-                Color = new("42A8E8FF"),
                 CustomMinimumSize = new(4, 0),
                 MouseFilter = MouseFilterEnum.Ignore,
             };
-            _header.AddChild(accent);
+            _header.AddChild(_headerAccent);
             var titles = new VBoxContainer
             {
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
@@ -86,56 +89,67 @@ namespace STS2RitsuMetrics.Ui
                 ClipContents = true,
             };
             titles.AddThemeConstantOverride("separation", -3);
-            var title = new Label
+            _headerTitle = new()
             {
                 Text = ModLocalization.Get("analysis.title", "Analytics center"),
                 MouseFilter = MouseFilterEnum.Ignore,
                 ClipText = true,
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             };
-            title.AddThemeFontSizeOverride("font_size", DashboardControlTheme.SectionTitleFontSize);
-            title.AddThemeColorOverride("font_color", new("F1F5FBFF"));
-            titles.AddChild(title);
-            var subtitle = new Label
+            _headerTitle.AddThemeFontSizeOverride("font_size", DashboardControlTheme.SectionTitleFontSize);
+            titles.AddChild(_headerTitle);
+            _headerSubtitle = new()
             {
                 Text = ModLocalization.Get("analysis.subtitle", "Runs, combats, attribution and causal timelines"),
                 MouseFilter = MouseFilterEnum.Ignore,
                 ClipText = true,
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             };
-            subtitle.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
-            subtitle.AddThemeColorOverride("font_color", new("94A3B8FF"));
-            titles.AddChild(subtitle);
+            _headerSubtitle.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
+            titles.AddChild(_headerSubtitle);
             _header.AddChild(titles);
-            var attribution = HeaderButton(string.Empty, string.Empty, DashboardButtonKind.Subtle, 66f);
-            attribution.ToggleMode = true;
-            attribution.SetPressedNoSignal(ModData.Settings.AttributeTriggeredEffects);
-            _parameters.TryAdd(AttributionDisplay.ModeParameter, attribution.ButtonPressed ? "true" : "false");
-            attribution.Text = ModLocalization.Get(attribution.ButtonPressed ? "attribution.linked" : "attribution.direct", "Direct");
-            attribution.Toggled += linked =>
+
+            _attribution = HeaderButton(string.Empty, string.Empty, DashboardButtonKind.Subtle, 72f);
+            _attribution.ToggleMode = true;
+            _attribution.SetPressedNoSignal(ModData.Settings.AttributeTriggeredEffects);
+            _parameters.TryAdd(AttributionDisplay.ModeParameter, _attribution.ButtonPressed ? "true" : "false");
+            UpdateAttributionButtonVisual(_attribution.ButtonPressed);
+            _attribution.Toggled += linked =>
             {
-                attribution.Text = ModLocalization.Get(linked ? "attribution.linked" : "attribution.direct", "Direct");
+                UpdateAttributionButtonVisual(linked);
                 SetParameter(AttributionDisplay.ModeParameter, linked ? "true" : "false");
             };
-            _header.AddChild(attribution);
-            var refresh = HeaderIconButton(DashboardIcon.Refresh,
+            _header.AddChild(_attribution);
+
+            _refresh = HeaderIconButton(DashboardIcon.Refresh,
                 ModLocalization.Get("analysis.refresh", "Refresh history"),
                 DashboardButtonKind.Subtle);
-            refresh.Pressed += ReloadRuns;
-            _header.AddChild(refresh);
-            var exportJson = HeaderButton("JSON",
+            _refresh.Pressed += ReloadRuns;
+            _header.AddChild(_refresh);
+
+            _exportJson = HeaderButton("JSON",
                 ModLocalization.Get("analysis.exportJson", "Export selection as JSON"), DashboardButtonKind.Standard,
-                54f);
-            exportJson.Pressed += () => ExportSelection(MetricsExportFormat.Json);
-            _header.AddChild(exportJson);
-            var exportCsv = HeaderButton("CSV", ModLocalization.Get("analysis.exportCsv", "Export selection as CSV"),
-                DashboardButtonKind.Standard, 48f);
-            exportCsv.Pressed += () => ExportSelection(MetricsExportFormat.Csv);
-            _header.AddChild(exportCsv);
+                56f);
+            _exportJson.Pressed += () => ExportSelection(MetricsExportFormat.Json);
+            _header.AddChild(_exportJson);
+
+            _exportCsv = HeaderButton("CSV", ModLocalization.Get("analysis.exportCsv", "Export selection as CSV"),
+                DashboardButtonKind.Standard, 52f);
+            _exportCsv.Pressed += () => ExportSelection(MetricsExportFormat.Csv);
+            _header.AddChild(_exportCsv);
+
             _close = HeaderIconButton(DashboardIcon.Close, ModLocalization.Get("overlay.close", "Close"),
                 DashboardButtonKind.Danger);
             _close.Pressed += Close;
             _header.AddChild(_close);
+        }
+
+        private void UpdateAttributionButtonVisual(bool linked)
+        {
+            _attribution.Text = ModLocalization.Get(linked ? "attribution.linked" : "attribution.direct",
+                linked ? "Synergy" : "Direct");
+            DashboardControlTheme.ApplyButton(_attribution,
+                linked ? DashboardButtonKind.Primary : DashboardButtonKind.Subtle);
         }
 
         private void BuildSelectors(VBoxContainer body)
@@ -168,7 +182,7 @@ namespace STS2RitsuMetrics.Ui
             selectors.AddChild(_metricField);
         }
 
-        private static VBoxContainer SelectorField(string title, DashboardDropdown option, float stretch = 1f)
+        private VBoxContainer SelectorField(string title, DashboardDropdown option, float stretch = 1f)
         {
             var content = new VBoxContainer
             {
@@ -178,6 +192,7 @@ namespace STS2RitsuMetrics.Ui
             content.AddThemeConstantOverride("separation", 3);
             var label = new Label { Text = title };
             DashboardControlTheme.ApplyFieldLabel(label);
+            _selectorLabels.Add(label);
             content.AddChild(label);
             content.AddChild(option);
             return content;
@@ -185,37 +200,34 @@ namespace STS2RitsuMetrics.Ui
 
         private void BuildMainArea(VBoxContainer body)
         {
-            var split = new HSplitContainer
+            _split = new()
             {
-                SplitOffset = 500,
+                SplitOffset = 420,
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 SizeFlagsVertical = SizeFlags.ExpandFill,
             };
-            body.AddChild(split);
-            var historyPanel = new PanelContainer { CustomMinimumSize = new(250, 0) };
-            historyPanel.AddThemeStyleboxOverride("panel", CardStyle("111A27F4", "32445BE0", 8));
-            split.AddChild(historyPanel);
+            body.AddChild(_split);
+            _historyPanel = new() { CustomMinimumSize = new(260, 0) };
+            _split.AddChild(_historyPanel);
             var historyRoot = new VBoxContainer
             {
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 SizeFlagsVertical = SizeFlags.ExpandFill,
             };
             historyRoot.AddThemeConstantOverride("separation", 7);
-            historyPanel.AddChild(historyRoot);
+            _historyPanel.AddChild(historyRoot);
             var historyHeading = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
             historyHeading.AddThemeConstantOverride("separation", 8);
-            var historyTitle = new Label
+            _historyTitle = new()
             {
                 Text = ModLocalization.Get("analysis.history", "Run history"),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
             };
-            historyTitle.AddThemeFontSizeOverride("font_size", DashboardControlTheme.BodyFontSize);
-            historyTitle.AddThemeColorOverride("font_color", new("DCE6F4FF"));
-            historyHeading.AddChild(historyTitle);
+            _historyTitle.AddThemeFontSizeOverride("font_size", DashboardControlTheme.BodyFontSize);
+            historyHeading.AddChild(_historyTitle);
             _historySummary = new()
             {
                 HorizontalAlignment = HorizontalAlignment.Right,
-                Modulate = new("8294AAFF"),
             };
             _historySummary.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
             historyHeading.AddChild(_historySummary);
@@ -230,11 +242,11 @@ namespace STS2RitsuMetrics.Ui
             DashboardControlTheme.ApplySearch(_search);
             _search.TextChanged += _ => ScheduleSearch();
             historyRoot.AddChild(_search);
-            var historyScroll = new DashboardScrollContainer();
-            historyRoot.AddChild(historyScroll);
+            _historyScroll = new();
+            historyRoot.AddChild(_historyScroll);
             _historyRows = new() { SizeFlagsHorizontal = SizeFlags.ExpandFill };
             _historyRows.AddThemeConstantOverride("separation", 4);
-            historyScroll.SetContent(_historyRows);
+            _historyScroll.SetContent(_historyRows);
 
             var detail = new VBoxContainer
             {
@@ -244,7 +256,7 @@ namespace STS2RitsuMetrics.Ui
                 ClipContents = true,
             };
             detail.AddThemeConstantOverride("separation", 7);
-            split.AddChild(detail);
+            _split.AddChild(detail);
             var selectionHeader = new HBoxContainer { ClipContents = true };
             selectionHeader.AddThemeConstantOverride("separation", 10);
             var selectionIdentity = new VBoxContainer
@@ -260,7 +272,6 @@ namespace STS2RitsuMetrics.Ui
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             };
             _selectionTitle.AddThemeFontSizeOverride("font_size", DashboardControlTheme.SectionTitleFontSize);
-            _selectionTitle.AddThemeColorOverride("font_color", new("F3F6FBFF"));
             selectionIdentity.AddChild(_selectionTitle);
             _selectionMeta = new()
             {
@@ -268,7 +279,6 @@ namespace STS2RitsuMetrics.Ui
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             };
             _selectionMeta.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
-            _selectionMeta.AddThemeColorOverride("font_color", new("93A4BAFF"));
             selectionIdentity.AddChild(_selectionMeta);
             selectionHeader.AddChild(selectionIdentity);
             _copyRun = new()
@@ -316,25 +326,73 @@ namespace STS2RitsuMetrics.Ui
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             };
             _status.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
-            _status.AddThemeColorOverride("font_color", new("7F91A9FF"));
             detail.AddChild(_status);
+        }
+
+        private void ApplyChromeTheme()
+        {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var style = RitsuMetricsThemeRuntime.CurrentDashboardStyle;
+            AddThemeStyleboxOverride("panel", ShellStyle());
+            _headerSurface.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = new(style.HeaderColor),
+                BorderColor = new(palette.Separator),
+                BorderWidthBottom = 1,
+                ContentMarginLeft = 13f,
+                ContentMarginTop = 8f,
+                ContentMarginRight = 9f,
+                ContentMarginBottom = 8f,
+            });
+            _headerAccent.Color = new(palette.TooltipAccent);
+            _headerTitle.AddThemeColorOverride("font_color", new(palette.TitleText));
+            _headerSubtitle.AddThemeColorOverride("font_color", new(palette.SecondaryText));
+            UpdateAttributionButtonVisual(_attribution.ButtonPressed);
+            DashboardControlTheme.ApplyIconButton(_refresh, DashboardButtonKind.Subtle);
+            DashboardControlTheme.ApplyButton(_exportJson, DashboardButtonKind.Standard);
+            DashboardControlTheme.ApplyButton(_exportCsv, DashboardButtonKind.Standard);
+            DashboardControlTheme.ApplyIconButton(_close, DashboardButtonKind.Danger);
+
+            foreach (var label in _selectorLabels)
+                DashboardControlTheme.ApplyFieldLabel(label);
+            _dashboard.ApplyStyle();
+            _scope.ApplyStyle();
+            _metric.ApplyStyle();
+
+            _historyPanel.AddThemeStyleboxOverride("panel",
+                CardStyle(palette.HistoryPanelBg, palette.HistoryPanelBorder, 8));
+            _historyTitle.AddThemeColorOverride("font_color", new(palette.PrimaryText));
+            _historySummary.AddThemeColorOverride("font_color", new(palette.MutedText));
+            DashboardControlTheme.ApplySearch(_search);
+            DashboardControlTheme.ApplyScrollContainer(_historyScroll);
+
+            _selectionTitle.AddThemeColorOverride("font_color", new(palette.TitleText));
+            _selectionMeta.AddThemeColorOverride("font_color", new(palette.SecondaryText));
+            _status.AddThemeColorOverride("font_color", new(palette.MutedText));
+            DashboardControlTheme.ApplyButton(_copyRun, DashboardButtonKind.Standard);
+            DashboardControlTheme.ApplyButton(_mergeRun, DashboardButtonKind.Primary);
+            DashboardControlTheme.ApplyButton(_deleteRun, DashboardButtonKind.Danger);
         }
 
         private static PanelContainer HistoryRunGroup(bool selected)
         {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
             var group = new PanelContainer
             {
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 SizeFlagsVertical = SizeFlags.ShrinkBegin,
                 MouseFilter = MouseFilterEnum.Ignore,
             };
-            group.AddThemeStyleboxOverride("panel", CardStyle(selected ? "102438F2" : "0C141FDC",
-                selected ? "4389B8F0" : "26394FC8", 2));
+            group.AddThemeStyleboxOverride("panel", CardStyle(
+                selected ? palette.HistoryGroupSelectedBg : palette.HistoryGroupBg,
+                selected ? palette.HistoryGroupSelectedBorder : palette.HistoryGroupBorder, 2));
             return group;
         }
 
         private static Button HistoryRunButton(RunSnapshot run, bool expanded, bool selected, bool active)
         {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var rowBg = selected ? palette.PrimaryNormal : palette.SubtleNormal;
             var mode = RunMode(run);
             var version = RunVersion(run);
             var tooltip = ModLocalization.Format("analysis.runTooltip",
@@ -358,8 +416,11 @@ namespace STS2RitsuMetrics.Ui
             var row = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
             row.AddThemeConstantOverride("separation", 8);
             margin.AddChild(row);
+            var chevronColor = selected
+                ? RitsuMetricsUiPalette.EnsureReadableText(palette.AccentText, rowBg, 4.5d)
+                : palette.SecondaryText;
             var chevron = DashboardIcons.View(expanded ? DashboardIcon.Collapse : DashboardIcon.Expand, 18f,
-                new(selected ? "70C6F4FF" : "8DA1B8FF"));
+                new(chevronColor));
             row.AddChild(chevron);
             var identity = new VBoxContainer
             {
@@ -375,27 +436,35 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             title.AddThemeConstantOverride("separation", 4);
+            var primaryFg = selected ? palette.PrimaryTextColor : palette.PrimaryText;
+            var secondaryFg = selected
+                ? RitsuMetricsUiPalette.EnsureReadableText(palette.SecondaryText, rowBg, 4.5d)
+                : palette.SecondaryText;
+            var mutedFg = selected
+                ? RitsuMetricsUiPalette.EnsureReadableText(palette.MutedText, rowBg, 4.5d)
+                : palette.MutedText;
+
             var date = new Label
             {
                 Text = $"{run.StartedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm} ·",
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             date.AddThemeFontSizeOverride("font_size", DashboardControlTheme.BodyFontSize);
-            date.AddThemeColorOverride("font_color", new("E6EDF7FF"));
+            date.AddThemeColorOverride("font_color", new(primaryFg));
             title.AddChild(date);
             var players = RunPlayerSnapshots(run);
-            var playerColors = RunPlayerColors(players);
+            var playerColors = RunPlayerColors(players, selected);
             if (players.Length == 0)
                 title.AddChild(HistoryPlayerLabel(
                     ModLocalization.Get("analysis.unknownPlayers", "Unknown party"),
-                    "AEBBD1FF",
+                    secondaryFg,
                     true));
             else
                 for (var index = 0; index < players.Length; index++)
                 {
                     var player = players[index];
                     if (index > 0)
-                        title.AddChild(HistoryPlayerLabel("/", "8295ACFF"));
+                        title.AddChild(HistoryPlayerLabel("/", mutedFg));
                     title.AddChild(HistoryPlayerLabel(
                         string.IsNullOrWhiteSpace(player.DisplayName)
                             ? player.CharacterId
@@ -415,7 +484,7 @@ namespace STS2RitsuMetrics.Ui
                     MouseFilter = MouseFilterEnum.Ignore,
                 };
                 versionLabel.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
-                versionLabel.AddThemeColorOverride("font_color", new("8FA4BCFF"));
+                versionLabel.AddThemeColorOverride("font_color", new(mutedFg));
                 title.AddChild(versionLabel);
             }
 
@@ -434,7 +503,7 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             summary.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
-            summary.AddThemeColorOverride("font_color", RunStatusColor(run, active));
+            summary.AddThemeColorOverride("font_color", RunStatusColor(run, active, rowBg));
             identity.AddChild(summary);
             row.AddChild(identity);
             return button;
@@ -458,6 +527,8 @@ namespace STS2RitsuMetrics.Ui
 
         private static Button HistoryCombatButton(CombatSnapshot combat, int number, bool selected)
         {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var rowBg = selected ? palette.PrimaryNormal : palette.SubtleNormal;
             var hasSummary = combat.Players.Count > 0;
             var totalDamage = combat.Players.Sum(player =>
                 player.Totals.GetValueOrDefault(MetricIds.DamageDealt));
@@ -483,11 +554,21 @@ namespace STS2RitsuMetrics.Ui
             margin.AddChild(row);
             var branch = new ColorRect
             {
-                Color = new(selected ? "55B7ECFF" : "334A62D8"),
+                Color = new(selected ? palette.HistoryBranchSelected : palette.HistoryBranchIdle),
                 CustomMinimumSize = new(3, 0),
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             row.AddChild(branch);
+
+            var primaryFg = selected ? palette.PrimaryTextColor : palette.PrimaryText;
+            var mutedFg = selected
+                ? RitsuMetricsUiPalette.EnsureReadableText(palette.MutedText, rowBg, 4.5d)
+                : palette.MutedText;
+            var indexFg = selected
+                ? RitsuMetricsUiPalette.EnsureReadableText(palette.AccentText, rowBg, 4.5d)
+                : palette.SecondaryText;
+            var damageFg = RitsuMetricsUiPalette.EnsureReadableText(palette.DamageValueText, rowBg, 4.5d);
+
             var index = new Label
             {
                 Text = $"#{number}",
@@ -497,7 +578,7 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             index.AddThemeFontSizeOverride("font_size", DashboardControlTheme.SecondaryFontSize);
-            index.AddThemeColorOverride("font_color", new(selected ? "75C8F2FF" : "8EA3BAFF"));
+            index.AddThemeColorOverride("font_color", new(indexFg));
             row.AddChild(index);
             var identity = new VBoxContainer
             {
@@ -514,7 +595,7 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             title.AddThemeFontSizeOverride("font_size", DashboardControlTheme.BodyFontSize);
-            title.AddThemeColorOverride("font_color", new("E3EBF5FF"));
+            title.AddThemeColorOverride("font_color", new(primaryFg));
             identity.AddChild(title);
             var meta = new Label
             {
@@ -525,7 +606,7 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             meta.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
-            meta.AddThemeColorOverride("font_color", new("8295ACFF"));
+            meta.AddThemeColorOverride("font_color", new(mutedFg));
             identity.AddChild(meta);
             row.AddChild(identity);
             var amount = new VBoxContainer
@@ -541,7 +622,7 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             value.AddThemeFontSizeOverride("font_size", DashboardControlTheme.BodyFontSize);
-            value.AddThemeColorOverride("font_color", new("F07878FF"));
+            value.AddThemeColorOverride("font_color", new(damageFg));
             amount.AddChild(value);
             var unit = new Label
             {
@@ -550,7 +631,7 @@ namespace STS2RitsuMetrics.Ui
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             unit.AddThemeFontSizeOverride("font_size", DashboardControlTheme.CaptionFontSize);
-            unit.AddThemeColorOverride("font_color", new("8193A9FF"));
+            unit.AddThemeColorOverride("font_color", new(mutedFg));
             amount.AddChild(unit);
             row.AddChild(amount);
             return button;
@@ -587,15 +668,17 @@ namespace STS2RitsuMetrics.Ui
             style.ContentMarginBottom = 0f;
         }
 
-        private static Color RunStatusColor(RunSnapshot run, bool active)
+        private static Color RunStatusColor(RunSnapshot run, bool active, string backgroundHex)
         {
-            if (active)
-                return new("69BFF0FF");
-            if (run.IsVictory == true)
-                return new("6FD39AFF");
-            if (run.IsVictory == false || run.IsAbandoned == true)
-                return new("DA8490FF");
-            return new("94A5B9FF");
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var candidate = active
+                ? palette.StatusActive
+                : run.IsVictory == true
+                    ? palette.StatusVictory
+                    : run.IsVictory == false || run.IsAbandoned == true
+                        ? palette.StatusDefeat
+                        : palette.StatusIncomplete;
+            return new(RitsuMetricsUiPalette.EnsureReadableText(candidate, backgroundHex, 4.5d));
         }
 
         private static Button HistoryDeleteButton(bool disabled)
@@ -656,25 +739,28 @@ namespace STS2RitsuMetrics.Ui
 
         private static StyleBoxFlat ShellStyle()
         {
+            var palette = RitsuMetricsThemeRuntime.CurrentPalette;
+            var radius = Math.Max(6, palette.CornerRadius + 2);
             return new()
             {
-                BgColor = new("090E16FC"),
-                BorderColor = new("60728AEC"),
+                BgColor = new(palette.PanelBg),
+                BorderColor = new(palette.PanelBorder),
                 BorderWidthLeft = 1,
                 BorderWidthTop = 1,
                 BorderWidthRight = 1,
                 BorderWidthBottom = 1,
-                CornerRadiusTopLeft = 7,
-                CornerRadiusTopRight = 7,
-                CornerRadiusBottomLeft = 7,
-                CornerRadiusBottomRight = 7,
-                ShadowColor = new(0f, 0f, 0f, 0.72f),
+                CornerRadiusTopLeft = radius,
+                CornerRadiusTopRight = radius,
+                CornerRadiusBottomLeft = radius,
+                CornerRadiusBottomRight = radius,
+                ShadowColor = new(0f, 0f, 0f, palette.IsLight ? 0.28f : 0.72f),
                 ShadowSize = 10,
             };
         }
 
         private static StyleBoxFlat CardStyle(string background, string border, int padding)
         {
+            var radius = RitsuMetricsThemeRuntime.CurrentPalette.CornerRadius;
             return new()
             {
                 BgColor = new(background),
@@ -683,10 +769,10 @@ namespace STS2RitsuMetrics.Ui
                 BorderWidthTop = 1,
                 BorderWidthRight = 1,
                 BorderWidthBottom = 1,
-                CornerRadiusTopLeft = 5,
-                CornerRadiusTopRight = 5,
-                CornerRadiusBottomLeft = 5,
-                CornerRadiusBottomRight = 5,
+                CornerRadiusTopLeft = radius,
+                CornerRadiusTopRight = radius,
+                CornerRadiusBottomLeft = radius,
+                CornerRadiusBottomRight = radius,
                 ContentMarginLeft = padding,
                 ContentMarginTop = padding,
                 ContentMarginRight = padding,
@@ -708,6 +794,8 @@ namespace STS2RitsuMetrics.Ui
             var viewport = GetViewport().GetVisibleRect();
             Position = viewport.Position;
             Size = viewport.Size;
+            if (IsInstanceValid(_split))
+                _split.SplitOffset = Math.Clamp((int)(viewport.Size.X * 0.28f), 320, 480);
         }
     }
 }

@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
-using System.Reflection;
 using Godot;
 using MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen;
 using STS2RitsuLib;
-using STS2RitsuLib.Patching.Builders;
-using STS2RitsuLib.Patching.Core;
 using STS2RitsuMetrics.Data;
 using STS2RitsuMetrics.Localization;
 
@@ -15,26 +12,17 @@ namespace STS2RitsuMetrics.Ui
     {
         private const string ButtonName = "RitsuMetricsRunOverviewButton";
         private static bool _initialized;
-        private static ModPatcher? _patcher;
+        private static IDisposable? _subscription;
         private static WeakReference<Button>? _button;
 
         internal static void Initialize()
         {
             if (_initialized)
                 return;
-            var ready = typeof(NGameOverScreen).GetMethod(nameof(NGameOverScreen._Ready),
-                            BindingFlags.Instance | BindingFlags.Public)
-                        ?? throw new MissingMethodException(typeof(NGameOverScreen).FullName,
-                            nameof(NGameOverScreen._Ready));
-            var builder = new DynamicPatchBuilder("game_over_analytics");
-            builder.Add(ready,
-                postfix: DynamicPatchBuilder.FromMethod(typeof(GameOverAnalyticsButtonPatch), nameof(Postfix)),
-                isCritical: false,
-                description: "Add a shortcut from the game-over screen to the completed run overview");
-            _patcher = RitsuLibFramework.CreatePatcher(ModConstants.ModId, "game-over-analytics",
-                "game-over analytics shortcut");
-            if (!_patcher.ApplyDynamic(builder))
-                Main.Logger.Warn("Could not install the optional game-over analytics shortcut patch.");
+            _subscription = RitsuLibFramework.SubscribeLifecycle<GameOverScreenCreatedEvent>(
+                OnGameOverScreenCreated,
+                replayCurrentState: false);
+            RitsuMetricsThemeRuntime.ThemeChanged += RefreshTheme;
             _initialized = true;
         }
 
@@ -45,9 +33,23 @@ namespace STS2RitsuMetrics.Ui
             button.Visible = ModData.Settings.ShowGameOverOverviewButton;
         }
 
-        private static void Postfix(NGameOverScreen __instance)
+        private static void OnGameOverScreenCreated(GameOverScreenCreatedEvent evt)
         {
-            Callable.From(() => Inject(__instance)).CallDeferred();
+            var screen = evt.Screen;
+            if (!GodotObject.IsInstanceValid(screen))
+                return;
+            if (screen.IsNodeReady())
+                Callable.From(() => Inject(screen)).CallDeferred();
+            else
+                screen.Ready += () => Callable.From(() => Inject(screen)).CallDeferred();
+        }
+
+        private static void RefreshTheme()
+        {
+            if (_button?.TryGetTarget(out var button) != true || !GodotObject.IsInstanceValid(button))
+                return;
+            button.Theme = DashboardControlTheme.CreateTypographyTheme();
+            DashboardControlTheme.ApplyButton(button, DashboardButtonKind.Primary);
         }
 
         private static void Inject(NGameOverScreen screen)
